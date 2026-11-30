@@ -1,0 +1,837 @@
+package dev.neon.lgremote;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** LG webOS SSAP + Pointer WebSocket controller with automatic IP-change recovery and WoL. */
+public final class WebOsClient {
+    public enum State { DISCONNECTED, DISCOVERING, CONNECTING, PAIRING, CONNECTED }
+
+    public static final class AppItem {
+        public final String id;
+        public final String label;
+        public final boolean isInput;
+
+        public AppItem(String id, String label, boolean isInput) {
+            this.id = id;
+            this.label = label;
+            this.isInput = isInput;
+        }
+    }
+
+    public static final class ChannelInfo {
+        public final String number;
+        public final String name;
+        public final String show;
+        public final String imgUrl;
+        public final boolean isLive;
+
+        public ChannelInfo(String number, String name, String show, String imgUrl, boolean isLive) {
+            this.number = number != null ? number : "";
+            this.name = name != null ? name : "";
+            this.show = show != null ? show : "";
+            this.imgUrl = imgUrl != null ? imgUrl : "";
+            this.isLive = isLive;
+        }
+    }
+
+    public interface Callback {
+        void onStateChanged(State state, String statusText);
+        void onVolumeChanged(int volume, boolean muted);
+        void onChannelChanged(ChannelInfo info);
+        void onAppsLoaded(List<AppItem> apps);
+        void onTvListDiscovered(List<SsdpDiscovery.TvInfo> tvs);
+        void onToast(String msg);
+    }
+
+    private static final String PREFS = "lg_remote_prefs";
+    private final Context ctx;
+    private final SharedPreferences prefs;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Callback cb;
+    private final AtomicInteger seq = new AtomicInteger(1);
+
+    private WsClient ssapWs;
+    private WsClient pointerWs;
+    private volatile State state = State.DISCONNECTED;
+    private volatile boolean muted = false;
+    private volatile int volume = -1;
+    private volatile boolean autoDiscoverAttempted = false;
+    private volatile boolean userDisconnected = false;
+
+    private String regReqId;
+    private String ptrReqId;
+    private String volSubId;
+    private String connReqId;
+    private String appsReqId;
+    private String inputsReqId;
+    private String fgSubId;
+    private String chSubId;
+    private String pgmSubId;
+    private String powerOffReqId;
+    private String launchReqId;
+    private volatile String pendingButton;
+    private volatile AppItem pendingLaunchItem;
+    private volatile long pendingLaunchExpiry;
+    private volatile AppItem lastLaunchedItem;
+    private volatile int wolRetries = 0;
+    private volatile String currentAppId = "";
+    private volatile String curChNum = "";
+    private volatile String curChName = "";
+    private volatile String curChImg = "";
+    private volatile String curShow = "";
+    private volatile int channelRetries = 0;
+    private volatile int pgmRetries = 0;
+
+    private final List<AppItem> cachedApps = new ArrayList<>();
+    private final List<AppItem> cachedInputs = new ArrayList<>();
+
+    public WebOsClient(Context ctx, Callback cb) {
+        this.ctx = ctx.getApplicationContext();
+        this.prefs = this.ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        this.cb = cb;
+    }
+
+    public State getState() { return state; }
+    public String getSavedIp() { return prefs.getString("ip", ""); }
+    public String getSavedName() { return prefs.getString("name", "LG webOS TV"); }
+    public String getSavedMac() { return prefs.getString("mac", ""); }
+    public boolean isPaired() { return !prefs.getString("clientKey", "").isEmpty(); }
+
+    public ChannelInfo getLastChannel() {
+        return new ChannelInfo(
+                prefs.getString("lastChNum", ""),
+                prefs.getString("lastChName", ""),
+                prefs.getString("lastChShow", ""),
+                prefs.getString("lastChImg", ""),
+                false);
+    }
+
+    public void setManualTv(String ip, String mac) {
+        SharedPreferences.Editor ed = prefs.edit();
+        if (ip != null) ed.putString("ip", ip.trim());
+        if (mac != null) ed.putString("mac", mac.trim());
+        ed.apply();
+    }
+
+    public void selectTv(SsdpDiscovery.TvInfo tv) {
+        String oldUdn = prefs.getString("udn", "");
+        SharedPreferences.Editor ed = prefs.edit()
+                .putString("ip", tv.ip)
+                .putString("udn", tv.udn)
+                .putString("name", tv.name);
+        if (!oldUdn.isEmpty() && !tv.udn.isEmpty() && !oldUdn.equals(tv.udn)) {
+            ed.remove("clientKey").remove("mac").remove("savedAppsJson").remove("savedInputsJson");
+        }
+        ed.apply();
+        connect();
+    }
+
+    public void connect() {
+        userDisconnected = false;
+        autoDiscoverAttempted = false;
+        String ip = getSavedIp();
+        if (ip.isEmpty()) {
+            discoverAndConnect(true);
+        } else {
+            connectToIp(ip, prefs.getBoolean("useTls", false), false);
+        }
+    }
+
+    public void disconnect() {
+        userDisconnected = true;
+        wolRetries = 0;
+        pendingLaunchItem = null;
+        lastLaunchedItem = null;
+        mainHandler.removeCallbacksAndMessages(null);
+        closeSockets();
+        setState(State.DISCONNECTED, "Disconnected");
+    }
+
+    public void scanNetwork() {
+        setState(State.DISCOVERING, "Scanning Wi-Fi for LG TV...");
+        new Thread(() -> {
+            List<SsdpDiscovery.TvInfo> tvs = SsdpDiscovery.discover(ctx, 2200);
+            mainHandler.post(() -> {
+                if (userDisconnected) return;
+                cb.onTvListDiscovered(tvs);
+                if (tvs.isEmpty() && state == State.DISCOVERING) {
+                    setState(State.DISCONNECTED, "No LG TV found");
+                }
+            });
+        }, "ssdp-scan").start();
+    }
+
+    private void discoverAndConnect(boolean initial) {
+        setState(State.DISCOVERING, initial ? "Finding LG TV on Wi-Fi..." : "TV IP unreachable, checking new IP...");
+        new Thread(() -> {
+            List<SsdpDiscovery.TvInfo> tvs = SsdpDiscovery.discover(ctx, 2300);
+            if (tvs.isEmpty()) {
+                mainHandler.post(() -> setState(State.DISCONNECTED, "TV offline or not found"));
+                return;
+            }
+            String savedUdn = prefs.getString("udn", "");
+            String savedName = prefs.getString("name", "");
+            SsdpDiscovery.TvInfo match = null;
+            for (SsdpDiscovery.TvInfo tv : tvs) {
+                if (!savedUdn.isEmpty() && savedUdn.equals(tv.udn)) { match = tv; break; }
+            }
+            if (match == null && !savedName.isEmpty()) {
+                for (SsdpDiscovery.TvInfo tv : tvs) {
+                    if (savedName.equalsIgnoreCase(tv.name)) { match = tv; break; }
+                }
+            }
+            if (match == null && tvs.size() == 1) {
+                match = tvs.get(0);
+            }
+            final SsdpDiscovery.TvInfo chosen = match;
+            mainHandler.post(() -> {
+                if (userDisconnected) return;
+                if (chosen != null) {
+                    String oldIp = getSavedIp();
+                    prefs.edit()
+                            .putString("ip", chosen.ip)
+                            .putString("udn", chosen.udn)
+                            .putString("name", chosen.name)
+                            .apply();
+                    if (!oldIp.isEmpty() && !oldIp.equals(chosen.ip)) {
+                        cb.onToast("Auto-fixed TV IP: " + chosen.ip);
+                    }
+                    connectToIp(chosen.ip, false, false);
+                } else {
+                    cb.onTvListDiscovered(tvs);
+                    setState(State.DISCONNECTED, "Select your TV");
+                }
+            });
+        }, "ssdp-autofix").start();
+    }
+
+    private void connectToIp(String ip, boolean useTls, boolean isFallbackPort) {
+        closeSockets();
+        setState(State.CONNECTING, "Connecting to " + ip + "...");
+        String url = (useTls ? "wss://" : "ws://") + ip + ":" + (useTls ? 3001 : 3000);
+        ssapWs = new WsClient(url, new WsClient.Listener() {
+            @Override
+            public void onOpen() {
+                prefs.edit().putBoolean("useTls", useTls).apply();
+                sendRegister();
+            }
+
+            @Override
+            public void onMessage(String text) {
+                handleSsapMessage(text);
+            }
+
+            @Override
+            public void onClosed(String reason) {
+                if (userDisconnected) return;
+                if (state == State.CONNECTING && !isFallbackPort) {
+                    mainHandler.post(() -> connectToIp(ip, !useTls, true));
+                    return;
+                }
+                if (state == State.CONNECTING && wolRetries > 0) {
+                    wolRetries--;
+                    mainHandler.postDelayed(() -> {
+                        if (!userDisconnected) connectToIp(ip, prefs.getBoolean("useTls", false), false);
+                    }, 1500);
+                    return;
+                }
+                if ((state == State.CONNECTING || state == State.PAIRING) && !autoDiscoverAttempted) {
+                    autoDiscoverAttempted = true;
+                    mainHandler.post(() -> discoverAndConnect(false));
+                    return;
+                }
+                mainHandler.post(() -> {
+                    closePointer();
+                    setState(State.DISCONNECTED, "Disconnected");
+                });
+            }
+        });
+        ssapWs.connect(2200);
+    }
+
+    private void closeSockets() {
+        closePointer();
+        if (ssapWs != null) {
+            WsClient old = ssapWs;
+            ssapWs = null;
+            old.close();
+        }
+    }
+
+    private void closePointer() {
+        if (pointerWs != null) {
+            WsClient old = pointerWs;
+            pointerWs = null;
+            old.close();
+        }
+    }
+
+    private void sendRegister() {
+        try {
+            if (prefs.getInt("manifestVer", 0) < 2) {
+                prefs.edit().remove("clientKey").putInt("manifestVer", 2).apply();
+            }
+            regReqId = nextId();
+            JSONArray perms = new JSONArray(new String[]{
+                "LAUNCH", "LAUNCH_WEBAPP", "APP_TO_APP", "CLOSE",
+                "TEST_OPEN", "TEST_PROTECTED", "TEST_CONTROL", "TEST_SECURE",
+                "CONTROL_INPUT_TEXT", "CONTROL_MOUSE_AND_KEYBOARD",
+                "READ_INSTALLED_APPS", "READ_LGE_SDX", "READ_NOTIFICATIONS",
+                "CONTROL_POWER", "READ_POWER_STATE", "READ_COUNTRY_INFO",
+                "READ_SETTINGS", "CONTROL_TV_SCREEN", "CONTROL_TV_STANDBY",
+                "CONTROL_INPUT_JOYSTICK", "CONTROL_INPUT_MEDIA_PLAYBACK",
+                "CONTROL_INPUT_TV", "READ_INPUT_DEVICE_LIST",
+                "READ_NETWORK_STATE", "READ_RUNNING_APPS",
+                "READ_TV_CHANNEL_LIST", "WRITE_NOTIFICATION_TOAST",
+                "READ_CURRENT_CHANNEL", "READ_UPDATE_INFO",
+                "UPDATE_FROM_REMOTE_APP", "READ_LGE_TV_INPUT_EVENTS",
+                "CONTROL_AUDIO", "CONTROL_DISPLAY", "CONTROL_USER_INFO", "READ_USER_INFO"
+            });
+            JSONObject manifest = new JSONObject()
+                    .put("manifestVersion", 1)
+                    .put("appId", "dev.neon.lgremote")
+                    .put("vendorId", "dev.neon")
+                    .put("localizedAppNames", new JSONObject().put("", "LG Magic"))
+                    .put("localizedVendorNames", new JSONObject().put("", "Neon"))
+                    .put("permissions", perms);
+
+            JSONObject payload = new JSONObject()
+                    .put("forcePairing", false)
+                    .put("pairingType", "PROMPT")
+                    .put("manifest", manifest);
+
+            String clientKey = prefs.getString("clientKey", "");
+            if (!clientKey.isEmpty()) payload.put("client-key", clientKey);
+
+            JSONObject req = new JSONObject()
+                    .put("type", "register")
+                    .put("id", regReqId)
+                    .put("payload", payload);
+            if (ssapWs != null) ssapWs.send(req.toString());
+        } catch (Exception ignored) {}
+    }
+
+    private void handleSsapMessage(String text) {
+        try {
+            Log.d("LGRemote", "SSAP <- " + (text.length() > 220 ? text.substring(0, 220) + "..." : text));
+            JSONObject msg = new JSONObject(text);
+            String type = msg.optString("type");
+            String id = msg.optString("id");
+            JSONObject payload = msg.optJSONObject("payload");
+
+            if ("registered".equals(type) && payload != null) {
+                String key = payload.optString("client-key", "");
+                if (!key.isEmpty()) prefs.edit().putString("clientKey", key).apply();
+                mainHandler.post(() -> setState(State.CONNECTED, getSavedName()));
+                onRegistered();
+            } else if ("response".equals(type) && id.equals(regReqId) && payload != null) {
+                if ("PROMPT".equals(payload.optString("pairingType"))) {
+                    mainHandler.post(() -> setState(State.PAIRING, "Accept pairing prompt on TV"));
+                }
+            } else if ("error".equals(type) && id.equals(regReqId)) {
+                prefs.edit().remove("clientKey").apply();
+                mainHandler.post(() -> setState(State.DISCONNECTED, "Pairing rejected"));
+            } else if ("error".equals(type) && msg.optString("error").contains("401")) {
+                if (id.equals(ptrReqId) || id.equals(volSubId)) {
+                    mainHandler.post(() -> {
+                        if (state == State.CONNECTED) {
+                            prefs.edit().remove("clientKey").apply();
+                            cb.onToast("Re-pairing TV for remote permissions...");
+                            connect();
+                        }
+                    });
+                }
+            } else if (id.equals(ptrReqId) && payload != null) {
+                String socketPath = payload.optString("socketPath", "");
+                if (!socketPath.isEmpty()) connectPointerSocket(socketPath);
+            } else if (id.equals(volSubId) && payload != null) {
+                JSONObject vs = payload.optJSONObject("volumeStatus");
+                JSONObject src = vs != null ? vs : payload;
+                if (src.has("volume")) volume = src.optInt("volume", volume);
+                if (src.has("muted")) muted = src.optBoolean("muted", muted);
+                else if (src.has("muteStatus")) muted = src.optBoolean("muteStatus", muted);
+                else if (src.has("mute")) muted = src.optBoolean("mute", muted);
+                final int v = volume;
+                final boolean m = muted;
+                mainHandler.post(() -> cb.onVolumeChanged(v, m));
+            } else if (id.equals(connReqId) && payload != null) {
+                String mac = extractMac(payload.optJSONObject("wiredInfo"));
+                if (mac.isEmpty()) mac = extractMac(payload.optJSONObject("wifiInfo"));
+                if (mac.isEmpty()) mac = extractMac(payload.optJSONObject("wired"));
+                if (mac.isEmpty()) mac = extractMac(payload.optJSONObject("wifi"));
+                if (!mac.isEmpty()) prefs.edit().putString("mac", mac).apply();
+            } else if (id.equals(fgSubId) && payload != null) {
+                currentAppId = payload.optString("appId", "");
+                if (currentAppId.contains("livetv") && curChName.isEmpty()) {
+                    if (chSubId == null || chSubId.isEmpty()) {
+                        chSubId = sendRequest("ssap://tv/getCurrentChannel", null, "subscribe");
+                    }
+                    if (pgmSubId == null || pgmSubId.isEmpty()) {
+                        pgmSubId = sendRequest("ssap://tv/getChannelCurrentProgramInfo", null, "subscribe");
+                    }
+                }
+                publishChannel();
+            } else if (id.equals(chSubId)) {
+                if ("error".equals(type)) {
+                    if (state == State.CONNECTED && channelRetries < 4) {
+                        channelRetries++;
+                        mainHandler.postDelayed(() -> {
+                            if (state == State.CONNECTED) {
+                                chSubId = sendRequest("ssap://tv/getCurrentChannel", null, "subscribe");
+                            }
+                        }, 1500);
+                    }
+                } else if (payload != null) {
+                    String num = payload.optString("channelNumber", "").trim();
+                    String name = payload.optString("channelName", "").trim();
+                    String img = payload.optString("imgUrl", payload.optString("channelLogo", "")).trim();
+                    if (!num.isEmpty() || !name.isEmpty()) {
+                        boolean changed = !name.equals(curChName) || !num.equals(curChNum);
+                        curChNum = num;
+                        curChName = name;
+                        if (!img.isEmpty()) curChImg = img;
+                        if (changed) curShow = "";
+                        saveLastChannel();
+                        publishChannel();
+                    }
+                }
+            } else if (id.equals(pgmSubId)) {
+                if ("error".equals(type)) {
+                    if (state == State.CONNECTED && pgmRetries < 4) {
+                        pgmRetries++;
+                        mainHandler.postDelayed(() -> {
+                            if (state == State.CONNECTED) {
+                                pgmSubId = sendRequest("ssap://tv/getChannelCurrentProgramInfo", null, "subscribe");
+                            }
+                        }, 1800);
+                    }
+                } else if (payload != null) {
+                    String num = payload.optString("channelNumber", "").trim();
+                    String name = payload.optString("channelName", "").trim();
+                    if (!num.isEmpty()) curChNum = num;
+                    if (!name.isEmpty()) curChName = name;
+                    String pName = payload.optString("programName", "").trim();
+                    String start = formatWebOsTime(payload.optString("localStartTime", ""));
+                    String end = formatWebOsTime(payload.optString("localEndTime", ""));
+                    if (!pName.isEmpty()) {
+                        curShow = (!start.isEmpty() && !end.isEmpty()) ? (pName + " (" + start + "–" + end + ")") : pName;
+                    } else {
+                        curShow = "";
+                    }
+                    saveLastChannel();
+                    publishChannel();
+                }
+            } else if (id.equals(powerOffReqId)) {
+                mainHandler.postDelayed(this::finishPowerOff, 180);
+            } else if (id.equals(launchReqId) && "error".equals(type)) {
+                final AppItem retry = lastLaunchedItem;
+                lastLaunchedItem = null;
+                if (retry != null && state == State.CONNECTED) {
+                    mainHandler.postDelayed(() -> {
+                        if (state == State.CONNECTED) launch(retry);
+                    }, 1200);
+                }
+            } else if (id.equals(appsReqId) && payload != null) {
+                JSONArray arr = payload.optJSONArray("launchPoints");
+                if (arr != null) {
+                    cachedApps.clear();
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        String appId = o.optString("id");
+                        String title = o.optString("title");
+                        String lowerId = appId.toLowerCase();
+                        String lowerTitle = title.toLowerCase();
+                        if (lowerId.contains("netflix") || lowerId.contains("amazon") || lowerTitle.contains("prime video")
+                                || lowerId.contains("disney") || lowerTitle.contains("disney")
+                                || lowerId.contains("apple") || lowerTitle.contains("apple tv")
+                                || lowerId.contains("hbchannel") || lowerId.contains("homebrew") || lowerTitle.contains("homebrew")
+                                || lowerId.equals("org.jellyfin.webos")) {
+                            continue;
+                        }
+                        if (lowerId.contains("litefin") || lowerTitle.contains("litefin")) {
+                            cachedApps.add(0, new AppItem(appId, "Jellyfin", false));
+                            continue;
+                        }
+                        boolean visible = o.optBoolean("systemApp", false) ? isUsefulSystemApp(appId) : true;
+                        if (visible && !appId.isEmpty() && !title.isEmpty()) {
+                            cachedApps.add(new AppItem(appId, title, false));
+                        }
+                    }
+                    notifyApps();
+                }
+            } else if (id.equals(inputsReqId) && payload != null) {
+                JSONArray arr = payload.optJSONArray("devices");
+                if (arr != null) {
+                    cachedInputs.clear();
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        String inputId = o.optString("id");
+                        String label = o.optString("label");
+                        String lid = inputId.toLowerCase();
+                        String llbl = label.toLowerCase();
+                        if (lid.startsWith("av_") || llbl.equals("av")
+                                || lid.startsWith("comp_") || llbl.contains("component")) {
+                            continue;
+                        }
+                        if (!inputId.isEmpty()) {
+                            cachedInputs.add(new AppItem(inputId, label.isEmpty() ? inputId : label, true));
+                        }
+                    }
+                    notifyApps();
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static boolean isUsefulSystemApp(String id) {
+        return id.contains("livetv") || id.contains("browser") || id.contains("youtube");
+    }
+
+    private static String extractMac(JSONObject net) {
+        if (net == null) return "";
+        String mac = net.optString("macAddress", "");
+        if (mac.isEmpty()) return "";
+        String state = net.optString("state", "");
+        return (state.isEmpty() || "connected".equalsIgnoreCase(state)) ? mac : "";
+    }
+
+    public List<AppItem> getCachedAppsAndInputs() {
+        List<AppItem> out = new ArrayList<>();
+        loadItemsFromJson(prefs.getString("savedInputsJson", ""), true, out);
+        loadItemsFromJson(prefs.getString("savedAppsJson", ""), false, out);
+        if (out.isEmpty()) {
+            out.add(new AppItem("org.litefin.webos", "Jellyfin", false));
+            out.add(new AppItem("com.hbo.hbonow", "HBO Max", false));
+            out.add(new AppItem("youtube.leanback.v4", "YouTube", false));
+            out.add(new AppItem("com.webos.app.browser", "Web Browser", false));
+            out.add(new AppItem("HDMI_1", "HDMI 1", true));
+            out.add(new AppItem("HDMI_2", "HDMI 2", true));
+            out.add(new AppItem("HDMI_3", "HDMI 3", true));
+        }
+        return out;
+    }
+
+    private static void loadItemsFromJson(String raw, boolean isInput, List<AppItem> dest) {
+        if (raw == null || raw.isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String id = o.optString("id");
+                String label = o.optString("label");
+                if (!id.isEmpty() && !label.isEmpty()) {
+                    dest.add(new AppItem(id, label, isInput));
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static String serializeItems(List<AppItem> items) {
+        JSONArray arr = new JSONArray();
+        try {
+            for (AppItem it : items) {
+                arr.put(new JSONObject().put("id", it.id).put("label", it.label));
+            }
+        } catch (Exception ignored) {}
+        return arr.toString();
+    }
+
+    private void notifyApps() {
+        SharedPreferences.Editor ed = prefs.edit();
+        if (!cachedApps.isEmpty()) ed.putString("savedAppsJson", serializeItems(cachedApps));
+        if (!cachedInputs.isEmpty()) ed.putString("savedInputsJson", serializeItems(cachedInputs));
+        ed.apply();
+
+        List<AppItem> merged = new ArrayList<>(cachedInputs);
+        merged.addAll(cachedApps);
+        mainHandler.post(() -> cb.onAppsLoaded(merged));
+        if (!currentAppId.isEmpty()) publishChannel();
+    }
+
+    private void saveLastChannel() {
+        if (curChName.isEmpty() && curChNum.isEmpty()) return;
+        prefs.edit()
+                .putString("lastChNum", curChNum)
+                .putString("lastChName", curChName)
+                .putString("lastChShow", curShow)
+                .putString("lastChImg", curChImg)
+                .apply();
+    }
+
+    private void publishChannel() {
+        final ChannelInfo info;
+        if (currentAppId.isEmpty() || currentAppId.contains("livetv")) {
+            if (!curChName.isEmpty() || !curChNum.isEmpty()) {
+                info = new ChannelInfo(curChNum, curChName, curShow, curChImg, true);
+            } else {
+                info = getLastChannel();
+            }
+        } else {
+            // While watching an app/HDMI, still show active source or last TV channel
+            String appLabel = resolveAppName(currentAppId);
+            ChannelInfo last = getLastChannel();
+            if (!last.name.isEmpty()) {
+                info = new ChannelInfo(last.number, last.name, "Currently on " + appLabel, last.imgUrl, false);
+            } else {
+                info = new ChannelInfo("", appLabel, "Running on TV", "", true);
+            }
+        }
+        mainHandler.post(() -> cb.onChannelChanged(info));
+    }
+
+    private static String formatWebOsTime(String raw) {
+        // Format: "2026,11,30,17,00,00" -> "17:00"
+        if (raw == null || raw.isEmpty()) return "";
+        String[] parts = raw.split(",");
+        if (parts.length >= 5) {
+            return parts[3].trim() + ":" + parts[4].trim();
+        }
+        return "";
+    }
+
+    private String resolveAppName(String appId) {
+        String low = appId.toLowerCase();
+        for (AppItem item : cachedApps) {
+            if (item.id.equalsIgnoreCase(appId)) return item.label;
+        }
+        if (low.contains("litefin") || low.contains("jellyfin")) return "Jellyfin";
+        if (low.contains("youtube")) return "YouTube";
+        if (low.contains("hbo") || low.contains("wbd")) return "HBO Max";
+        if (low.contains("browser")) return "Web Browser";
+        if (low.contains("hdmi1")) return findInputLabel("HDMI_1", "HDMI 1");
+        if (low.contains("hdmi2")) return findInputLabel("HDMI_2", "HDMI 2");
+        if (low.contains("hdmi3")) return findInputLabel("HDMI_3", "HDMI 3");
+        if (low.contains("hdmi4")) return findInputLabel("HDMI_4", "HDMI 4");
+        int dot = appId.lastIndexOf('.');
+        return dot >= 0 && dot + 1 < appId.length() ? appId.substring(dot + 1) : appId;
+    }
+
+    private String findInputLabel(String inputId, String fallback) {
+        for (AppItem item : cachedInputs) {
+            if (item.id.equalsIgnoreCase(inputId)) return item.label;
+        }
+        return fallback;
+    }
+
+    private void onRegistered() {
+        wolRetries = 0;
+        channelRetries = 0;
+        pgmRetries = 0;
+        currentAppId = "";
+        curChNum = "";
+        curChName = "";
+        curChImg = "";
+        curShow = "";
+        ptrReqId = sendRequest("ssap://com.webos.service.networkinput/getPointerInputSocket", null, "request");
+        volSubId = sendRequest("ssap://audio/getVolume", null, "subscribe");
+        connReqId = sendRequest("ssap://com.webos.service.connectionmanager/getinfo", null, "request");
+        appsReqId = sendRequest("ssap://com.webos.applicationManager/listLaunchPoints", null, "request");
+        inputsReqId = sendRequest("ssap://tv/getExternalInputList", null, "request");
+        fgSubId = sendRequest("ssap://com.webos.applicationManager/getForegroundAppInfo", null, "subscribe");
+        chSubId = sendRequest("ssap://tv/getCurrentChannel", null, "subscribe");
+        pgmSubId = sendRequest("ssap://tv/getChannelCurrentProgramInfo", null, "subscribe");
+
+        final AppItem toLaunch = pendingLaunchItem;
+        if (toLaunch != null && System.currentTimeMillis() < pendingLaunchExpiry) {
+            pendingLaunchItem = null;
+            mainHandler.postDelayed(() -> {
+                if (state == State.CONNECTED) launch(toLaunch);
+            }, 450);
+        } else {
+            pendingLaunchItem = null;
+        }
+    }
+
+    private void connectPointerSocket(String socketPath) {
+        closePointer();
+        Log.d("LGRemote", "Pointer connecting: " + socketPath);
+        pointerWs = new WsClient(socketPath, new WsClient.Listener() {
+            @Override
+            public void onOpen() {
+                String btn = pendingButton;
+                pendingButton = null;
+                if (btn != null) sendButton(btn);
+            }
+            @Override public void onMessage(String text) {}
+            @Override public void onClosed(String reason) {
+                Log.d("LGRemote", "Pointer closed: " + reason);
+            }
+        });
+        pointerWs.connect(2500);
+    }
+
+    private String sendRequest(String uri, JSONObject payload, String type) {
+        if (ssapWs == null || !ssapWs.isOpen()) {
+            Log.d("LGRemote", "sendRequest skipped (not open): " + uri);
+            return "";
+        }
+        try {
+            String id = nextId();
+            JSONObject obj = new JSONObject()
+                    .put("id", id)
+                    .put("type", type)
+                    .put("uri", uri);
+            if (payload != null) obj.put("payload", payload);
+            Log.d("LGRemote", "SSAP -> " + uri);
+            ssapWs.send(obj.toString());
+            return id;
+        } catch (Exception e) {
+            Log.d("LGRemote", "sendRequest error: " + e);
+            return "";
+        }
+    }
+
+    private String nextId() {
+        return "r_" + seq.getAndIncrement();
+    }
+
+    private void setState(State s, String text) {
+        this.state = s;
+        cb.onStateChanged(s, text);
+    }
+
+    // --- Remote Control Actions ---
+
+    public void sendButton(String name) {
+        if (pointerWs != null && pointerWs.isOpen()) {
+            pointerWs.send("type:button\nname:" + name + "\n\n");
+            return;
+        }
+        // Fallback SSAP for key actions if pointer socket isn't ready yet
+        if ("VOLUMEUP".equals(name)) volumeUp();
+        else if ("VOLUMEDOWN".equals(name)) volumeDown();
+        else if ("MUTE".equals(name)) toggleMute();
+        else if ("CHANNELUP".equals(name)) sendRequest("ssap://tv/channelUp", null, "request");
+        else if ("CHANNELDOWN".equals(name)) sendRequest("ssap://tv/channelDown", null, "request");
+        else if ("PLAY".equals(name)) sendRequest("ssap://media.controls/play", null, "request");
+        else if ("PAUSE".equals(name)) sendRequest("ssap://media.controls/pause", null, "request");
+        else if ("STOP".equals(name)) sendRequest("ssap://media.controls/stop", null, "request");
+        else if ("REWIND".equals(name)) sendRequest("ssap://media.controls/rewind", null, "request");
+        else if ("FASTFORWARD".equals(name)) sendRequest("ssap://media.controls/fastForward", null, "request");
+        else if (state == State.CONNECTED) {
+            pendingButton = name;
+            ptrReqId = sendRequest("ssap://com.webos.service.networkinput/getPointerInputSocket", null, "request");
+        }
+    }
+
+    public void movePointer(float dx, float dy) {
+        if (pointerWs != null && pointerWs.isOpen()) {
+            pointerWs.send("type:move\ndx:" + Math.round(dx) + "\ndy:" + Math.round(dy) + "\ndown:0\n\n");
+        }
+    }
+
+    public void clickPointer() {
+        if (pointerWs != null && pointerWs.isOpen()) {
+            pointerWs.send("type:click\n\n");
+        }
+    }
+
+    public void scrollPointer(int dy) {
+        if (pointerWs != null && pointerWs.isOpen()) {
+            pointerWs.send("type:scroll\ndx:0\ndy:" + dy + "\n\n");
+        }
+    }
+
+    public void volumeUp() { sendRequest("ssap://audio/volumeUp", null, "request"); }
+    public void volumeDown() { sendRequest("ssap://audio/volumeDown", null, "request"); }
+
+    public void toggleMute() {
+        try {
+            muted = !muted;
+            sendRequest("ssap://audio/setMute", new JSONObject().put("mute", muted), "request");
+        } catch (Exception ignored) {}
+    }
+
+    public void powerToggle() {
+        if (state == State.CONNECTED) {
+            userDisconnected = true;
+            powerOffReqId = sendRequest("ssap://system/turnOff", null, "request");
+            mainHandler.postDelayed(this::finishPowerOff, 750);
+        } else {
+            wakeOnLan();
+        }
+    }
+
+    private void finishPowerOff() {
+        wolRetries = 0;
+        pendingLaunchItem = null;
+        lastLaunchedItem = null;
+        mainHandler.removeCallbacksAndMessages(null);
+        closeSockets();
+        setState(State.DISCONNECTED, "TV off");
+    }
+
+    public void wakeOnLan() {
+        String mac = getSavedMac();
+        if (mac.isEmpty()) {
+            pendingLaunchItem = null;
+            cb.onToast("Pair TV once while on (or set MAC in Settings) for Wake-on-LAN");
+            return;
+        }
+        String ip = getSavedIp();
+        userDisconnected = false;
+        wolRetries = 5;
+        AppItem target = pendingLaunchItem;
+        setState(State.CONNECTING, target != null ? ("Waking TV for " + target.label + "...") : "Waking TV...");
+        new Thread(() -> {
+            SsdpDiscovery.sendWol(mac, ip);
+            try { Thread.sleep(1800); } catch (InterruptedException ignored) {}
+            mainHandler.post(() -> {
+                if (!userDisconnected) connect();
+            });
+        }, "wol").start();
+    }
+
+    public void launch(AppItem item) {
+        if (item == null) return;
+        if (state != State.CONNECTED) {
+            pendingLaunchItem = item;
+            pendingLaunchExpiry = System.currentTimeMillis() + 30000L;
+            if (state == State.DISCONNECTED || state == State.DISCOVERING) {
+                wakeOnLan();
+            } else {
+                cb.onToast("Opening " + item.label + " once connected...");
+            }
+            return;
+        }
+        pendingLaunchItem = null;
+        lastLaunchedItem = item;
+        try {
+            if (item.isInput) {
+                launchReqId = sendRequest("ssap://tv/switchInput", new JSONObject().put("inputId", item.id), "request");
+            } else {
+                launchReqId = sendRequest("ssap://system.launcher/launch", new JSONObject().put("id", item.id), "request");
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public void insertText(String text) {
+        try {
+            sendRequest("ssap://com.webos.service.ime/insertText",
+                    new JSONObject().put("text", text).put("replace", 0), "request");
+        } catch (Exception ignored) {}
+    }
+
+    public void backspaceText() {
+        try {
+            sendRequest("ssap://com.webos.service.ime/deleteCharacters",
+                    new JSONObject().put("count", 1), "request");
+        } catch (Exception ignored) {}
+    }
+
+    public void enterText() {
+        sendRequest("ssap://com.webos.service.ime/sendEnterKey", null, "request");
+    }
+}
