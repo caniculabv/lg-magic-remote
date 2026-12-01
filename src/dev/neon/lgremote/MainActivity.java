@@ -488,7 +488,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 18));
         card.setPadding(dp(10), dp(8), dp(12), dp(8));
-        card.setOnClickListener(v -> { haptic(v); tv.refreshChannel(); });
+        card.setOnClickListener(v -> { haptic(v); tv.onChannelCardClicked(); });
 
         // Frosted white/pearl logo badge so real broadcast logos pop crisply
         FrameLayout logoBox = new FrameLayout(this);
@@ -1074,9 +1074,9 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             chBadgeView.setBackground(pillSolid(GREEN, 8));
         } else {
             setShowText(info.show.isEmpty() ? "Last TV channel" : info.show, false);
-            chBadgeView.setText("LAST");
-            chBadgeView.setTextColor(TEXT_DIM);
-            chBadgeView.setBackground(pillOutlined(SURF_ALT, STROKE, 8));
+            chBadgeView.setText("SWITCH");
+            chBadgeView.setTextColor(CYAN);
+            chBadgeView.setBackground(pillOutlined(SURF_ALT, CYAN, 8));
         }
 
         String key = ChannelLogoLoader.normalize(ChannelLogoLoader.stripSuffix(info.name));

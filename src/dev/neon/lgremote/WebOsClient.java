@@ -134,6 +134,8 @@ public final class WebOsClient {
     private volatile String pendingButton;
     private volatile AppItem pendingLaunchItem;
     private volatile EpgChannel pendingChannel;
+    private volatile EpgChannel lastOpenedAttempt;
+    private volatile boolean retryAfterLiveTv = false;
     private volatile long pendingLaunchExpiry;
     private volatile AppItem lastLaunchedItem;
     private volatile int wolRetries = 0;
@@ -588,8 +590,21 @@ public final class WebOsClient {
                 }
             } else if (id.equals(openChReqId)) {
                 if ("error".equals(type)) {
-                    mainHandler.post(() -> cb.onToast("Could not switch channel"));
+                    final EpgChannel retryCh = lastOpenedAttempt;
+                    if (retryAfterLiveTv && retryCh != null && state == State.CONNECTED) {
+                        retryAfterLiveTv = false;
+                        try {
+                            sendRequest("ssap://system.launcher/launch",
+                                    new JSONObject().put("id", "com.webos.app.livetv"), "request");
+                            mainHandler.postDelayed(() -> {
+                                if (state == State.CONNECTED) openChannel(retryCh);
+                            }, 650);
+                        } catch (Exception ignored) {}
+                    } else {
+                        mainHandler.post(() -> cb.onToast("Could not switch channel"));
+                    }
                 } else {
+                    retryAfterLiveTv = false;
                     mainHandler.postDelayed(() -> {
                         if (state == State.CONNECTED) {
                             chSubId = sendRequest("ssap://tv/getCurrentChannel", null, "subscribe");
@@ -687,6 +702,7 @@ public final class WebOsClient {
     private void saveLastChannel() {
         if (curChName.isEmpty() && curChNum.isEmpty()) return;
         prefs.edit()
+                .putString("lastChId", curChId)
                 .putString("lastChNum", curChNum)
                 .putString("lastChName", curChName)
                 .putString("lastChShow", curShow)
@@ -706,7 +722,7 @@ public final class WebOsClient {
             // While watching an app/HDMI, still show active source or last TV channel
             String appLabel = resolveAppName(currentAppId);
             ChannelInfo last = getLastChannel();
-            if (!last.name.isEmpty()) {
+            if (!last.name.isEmpty() || !last.number.isEmpty()) {
                 info = new ChannelInfo(last.number, last.name, "Currently on " + appLabel, last.imgUrl, false);
             } else {
                 info = new ChannelInfo("", appLabel, "Running on TV", "", true);
@@ -1214,6 +1230,27 @@ public final class WebOsClient {
         } else if (state == State.DISCONNECTED) {
             connect();
         }
+    }
+
+    public void onChannelCardClicked() {
+        if (state == State.CONNECTED && !currentAppId.isEmpty() && !currentAppId.contains("livetv")) {
+            String chId = !curChId.isEmpty() ? curChId : prefs.getString("lastChId", "");
+            String chNum = !curChNum.isEmpty() ? curChNum : prefs.getString("lastChNum", "");
+            String chName = !curChName.isEmpty() ? curChName : prefs.getString("lastChName", "");
+            String chImg = !curChImg.isEmpty() ? curChImg : prefs.getString("lastChImg", "");
+            if (!chId.isEmpty() || !chNum.isEmpty()) {
+                EpgChannel target = new EpgChannel(chId, chNum, chName, "", false, chImg);
+                lastOpenedAttempt = target;
+                retryAfterLiveTv = true;
+                String label = !chName.isEmpty() ? chName : ("CH " + chNum);
+                cb.onToast("Switching to " + label + "...");
+                openChannel(target);
+            } else {
+                launch(new AppItem("com.webos.app.livetv", "Live TV", false));
+            }
+            return;
+        }
+        refreshChannel();
     }
 
     public void enterText() {
