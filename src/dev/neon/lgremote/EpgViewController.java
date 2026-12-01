@@ -16,6 +16,7 @@ import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -321,10 +322,8 @@ public final class EpgViewController {
         clearSearchBtn.setGravity(Gravity.CENTER);
         clearSearchBtn.setPadding(dp(8), dp(2), dp(8), dp(2));
         clearSearchBtn.setVisibility(View.GONE);
-        clearSearchBtn.setOnClickListener(v -> {
-            haptic(v);
-            searchEdit.setText("");
-        });
+        clearSearchBtn.setOnClickListener(v -> searchEdit.setText(""));
+        attachPressHaptic(clearSearchBtn);
         searchBar.addView(clearSearchBtn);
 
         nowBtn = makeSmallPill("NOW", p.text, p.surfAlt, v -> jumpToActiveChannel());
@@ -547,11 +546,11 @@ public final class EpgViewController {
         detailWatchBtn.setPadding(dp(14), dp(7), dp(14), dp(7));
         detailWatchBtn.setBackground(gradRipple(p.green, 0xFF15803D, 14));
         detailWatchBtn.setOnClickListener(v -> {
-            haptic(v);
             if (selectedChannel != null) {
                 tv.openChannel(selectedChannel);
             }
         });
+        attachPressHaptic(detailWatchBtn);
         hdr.addView(detailWatchBtn);
 
         TextView closeBtn = makeSmallPill("×", p.textDim, p.surfAlt, v -> {
@@ -885,7 +884,8 @@ public final class EpgViewController {
         tvBtn.setGravity(Gravity.CENTER);
         tvBtn.setPadding(dp(11), dp(4), dp(11), dp(4));
         tvBtn.setBackground(rippleSolid(bg, 14));
-        tvBtn.setOnClickListener(v -> { haptic(v); click.onClick(v); });
+        tvBtn.setOnClickListener(click);
+        attachPressHaptic(tvBtn);
         return tvBtn;
     }
 
@@ -907,14 +907,13 @@ public final class EpgViewController {
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(dp(10), dp(8), dp(10), dp(8));
 
-                // Frosted logo box matching main channelCard aesthetic
+                // Full-bleed adaptive logo pill matching main channelCard
                 FrameLayout logoBox = new FrameLayout(ctx);
                 GradientDrawable logoBg = new GradientDrawable();
-                logoBg.setColor(0xFFF8FAFC);
+                logoBg.setColor(p.surfAlt);
                 logoBg.setCornerRadius(dp(10));
-                logoBg.setStroke(dp(1), p.isLight ? 0xFFCBD5E1 : 0xFF334155);
                 logoBox.setBackground(logoBg);
-                logoBox.setPadding(dp(4), dp(3), dp(4), dp(3));
+                logoBox.setClipToOutline(true);
 
                 TextView fallback = new TextView(ctx);
                 fallback.setTextColor(Color.WHITE);
@@ -925,11 +924,11 @@ public final class EpgViewController {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
                 ImageView logoImg = new ImageView(ctx);
-                logoImg.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                logoImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 logoBox.addView(logoImg, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-                LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(dp(50), dp(36));
+                LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(dp(52), dp(36));
                 lbLp.rightMargin = dp(10);
                 row.addView(logoBox, lbLp);
 
@@ -1014,7 +1013,7 @@ public final class EpgViewController {
                 row.addView(tuneBtn, tLp);
 
                 wrap.addView(row);
-                h = new ViewHolder(row, logoImg, fallback, nameTv, hdTag, liveTag, subTv, nextTv, numTv, tuneBtn);
+                h = new ViewHolder(row, logoBox, logoBg, logoImg, fallback, nameTv, hdTag, liveTag, subTv, nextTv, numTv, tuneBtn);
                 wrap.setTag(h);
                 convertView = wrap;
             } else {
@@ -1072,21 +1071,14 @@ public final class EpgViewController {
             h.logoImg.setTag(key);
             Bitmap cached = logoLoader.loadCachedExact(ch.name);
             if (cached != null) {
-                h.logoImg.setImageBitmap(cached);
-                h.logoImg.setVisibility(View.VISIBLE);
-                h.fallback.setVisibility(View.GONE);
+                ChannelLogoLoader.bindLogo(h.logoBox, h.logoBg, h.logoImg, h.fallback, cached, 10, p.isLight);
             } else {
-                h.logoImg.setImageDrawable(null);
-                h.logoImg.setVisibility(View.GONE);
-                h.fallback.setVisibility(View.VISIBLE);
-                h.fallback.setText(makeInitials(ch.name, ch.number));
-                h.fallback.setBackground(pillSolid(pickChannelColor(ch.name), 8));
+                ChannelLogoLoader.showLogoFallback(h.logoBox, h.logoBg, h.logoImg, h.fallback,
+                        makeInitials(ch.name, ch.number), pickChannelColor(ch.name), 10);
                 if (!key.isEmpty() && !logoLoader.isKnownMissing(ch.name)) {
                     logoLoader.loadAsync(ch.name, ch.imgUrl, (loadedKey, bmp) -> {
                         if (loadedKey.equals(h.logoImg.getTag()) && bmp != null) {
-                            h.logoImg.setImageBitmap(bmp);
-                            h.logoImg.setVisibility(View.VISIBLE);
-                            h.fallback.setVisibility(View.GONE);
+                            ChannelLogoLoader.bindLogo(h.logoBox, h.logoBg, h.logoImg, h.fallback, bmp, 10, p.isLight);
                         }
                     });
                 }
@@ -1097,6 +1089,8 @@ public final class EpgViewController {
 
     private static final class ViewHolder {
         final LinearLayout row;
+        final FrameLayout logoBox;
+        final GradientDrawable logoBg;
         final ImageView logoImg;
         final TextView fallback;
         final TextView nameTv;
@@ -1107,9 +1101,11 @@ public final class EpgViewController {
         final TextView numTv;
         final TextView tuneBtn;
 
-        ViewHolder(LinearLayout row, ImageView logoImg, TextView fallback, TextView nameTv,
+        ViewHolder(LinearLayout row, FrameLayout logoBox, GradientDrawable logoBg, ImageView logoImg, TextView fallback, TextView nameTv,
                    TextView hdTag, TextView liveTag, TextView subTv, TextView nextTv, TextView numTv, TextView tuneBtn) {
             this.row = row;
+            this.logoBox = logoBox;
+            this.logoBg = logoBg;
             this.logoImg = logoImg;
             this.fallback = fallback;
             this.nameTv = nameTv;
@@ -1192,6 +1188,13 @@ public final class EpgViewController {
         mask.setColor(Color.WHITE);
         mask.setCornerRadius(dp(radiusDp));
         return new RippleDrawable(ColorStateList.valueOf(p.rippleColor), content, mask);
+    }
+
+    private void attachPressHaptic(View v) {
+        v.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) haptic(view);
+            return false;
+        });
     }
 
     private void haptic(View v) {

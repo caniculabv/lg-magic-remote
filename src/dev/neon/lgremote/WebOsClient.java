@@ -28,11 +28,19 @@ public final class WebOsClient {
         public final String id;
         public final String label;
         public final boolean isInput;
+        public final String iconUrl;
+        public final String iconColor;
 
         public AppItem(String id, String label, boolean isInput) {
+            this(id, label, isInput, "", "");
+        }
+
+        public AppItem(String id, String label, boolean isInput, String iconUrl, String iconColor) {
             this.id = id;
             this.label = label;
             this.isInput = isInput;
+            this.iconUrl = iconUrl == null ? "" : iconUrl;
+            this.iconColor = iconColor == null ? "" : iconColor;
         }
     }
 
@@ -120,6 +128,8 @@ public final class WebOsClient {
     private String regReqId;
     private String ptrReqId;
     private String volSubId;
+    private String volPollReqId;
+    private String volStatusReqId;
     private String connReqId;
     private String appsReqId;
     private String inputsReqId;
@@ -165,6 +175,7 @@ public final class WebOsClient {
     }
 
     public State getState() { return state; }
+    public boolean shouldAutoStayConnected() { return !userDisconnected && !getSavedIp().isEmpty(); }
     public String getSavedIp() { return prefs.getString("ip", ""); }
     public String getSavedName() { return prefs.getString("name", "LG webOS TV"); }
     public String getSavedMac() { return prefs.getString("mac", ""); }
@@ -455,16 +466,8 @@ public final class WebOsClient {
             } else if (id.equals(ptrReqId) && payload != null) {
                 String socketPath = payload.optString("socketPath", "");
                 if (!socketPath.isEmpty()) connectPointerSocket(socketPath);
-            } else if (id.equals(volSubId) && payload != null) {
-                JSONObject vs = payload.optJSONObject("volumeStatus");
-                JSONObject src = vs != null ? vs : payload;
-                if (src.has("volume")) volume = src.optInt("volume", volume);
-                if (src.has("muted")) muted = src.optBoolean("muted", muted);
-                else if (src.has("muteStatus")) muted = src.optBoolean("muteStatus", muted);
-                else if (src.has("mute")) muted = src.optBoolean("mute", muted);
-                final int v = volume;
-                final boolean m = muted;
-                mainHandler.post(() -> cb.onVolumeChanged(v, m));
+            } else if ((id.equals(volSubId) || id.equals(volPollReqId) || id.equals(volStatusReqId)) && payload != null) {
+                applyVolumePayload(payload);
             } else if (id.equals(connReqId) && payload != null) {
                 String mac = extractMac(payload.optJSONObject("wiredInfo"));
                 if (mac.isEmpty()) mac = extractMac(payload.optJSONObject("wifiInfo"));
@@ -562,13 +565,18 @@ public final class WebOsClient {
                                 || lowerId.equals("org.jellyfin.webos")) {
                             continue;
                         }
+                        String iconUrl = resolveTvUrl(firstNonEmpty(
+                                o, "extraLargeIcon", "largeIcon", "mediumLargeIcon", "icon"));
+                        String iconColor = o.optString("iconColor", "").trim();
                         if (lowerId.contains("litefin") || lowerTitle.contains("litefin")) {
-                            cachedApps.add(0, new AppItem(appId, "Jellyfin", false));
+                            Log.d("LGRemote", "App launchPoint: " + appId + " (Jellyfin) icon=" + iconUrl + " color=" + iconColor);
+                            cachedApps.add(0, new AppItem(appId, "Jellyfin", false, iconUrl, iconColor));
                             continue;
                         }
                         boolean visible = o.optBoolean("systemApp", false) ? isUsefulSystemApp(appId) : true;
                         if (visible && !appId.isEmpty() && !title.isEmpty()) {
-                            cachedApps.add(new AppItem(appId, title, false));
+                            Log.d("LGRemote", "App launchPoint: " + appId + " (" + title + ") icon=" + iconUrl + " color=" + iconColor);
+                            cachedApps.add(new AppItem(appId, title, false, iconUrl, iconColor));
                         }
                     }
                     notifyApps();
@@ -686,8 +694,10 @@ public final class WebOsClient {
                 if (o == null) continue;
                 String id = o.optString("id");
                 String label = o.optString("label");
+                String iconUrl = o.optString("iconUrl", "");
+                String iconColor = o.optString("iconColor", "");
                 if (!id.isEmpty() && !label.isEmpty()) {
-                    dest.add(new AppItem(id, label, isInput));
+                    dest.add(new AppItem(id, label, isInput, iconUrl, iconColor));
                 }
             }
         } catch (Exception ignored) {}
@@ -697,10 +707,31 @@ public final class WebOsClient {
         JSONArray arr = new JSONArray();
         try {
             for (AppItem it : items) {
-                arr.put(new JSONObject().put("id", it.id).put("label", it.label));
+                JSONObject o = new JSONObject().put("id", it.id).put("label", it.label);
+                if (!it.iconUrl.isEmpty()) o.put("iconUrl", it.iconUrl);
+                if (!it.iconColor.isEmpty()) o.put("iconColor", it.iconColor);
+                arr.put(o);
             }
         } catch (Exception ignored) {}
         return arr.toString();
+    }
+
+    private static String firstNonEmpty(JSONObject o, String... keys) {
+        for (String k : keys) {
+            String v = o.optString(k, "").trim();
+            if (!v.isEmpty() && !"null".equalsIgnoreCase(v)) return v;
+        }
+        return "";
+    }
+
+    private String resolveTvUrl(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        if (raw.startsWith("http://") || raw.startsWith("https://")) return raw;
+        if (raw.startsWith("/resources/")) {
+            String ip = getSavedIp();
+            return ip.isEmpty() ? "" : ("http://" + ip + ":3000" + raw);
+        }
+        return "";
     }
 
     private void notifyApps() {
@@ -785,6 +816,8 @@ public final class WebOsClient {
         wolRetries = 0;
         channelRetries = 0;
         pgmRetries = 0;
+        volume = -1;
+        muted = false;
         currentAppId = "";
         curChId = "";
         curChNum = "";
@@ -796,6 +829,7 @@ public final class WebOsClient {
         imeReqIds.clear();
         ptrReqId = sendRequest("ssap://com.webos.service.networkinput/getPointerInputSocket", null, "request");
         volSubId = sendRequest("ssap://audio/getVolume", null, "subscribe");
+        volStatusReqId = sendRequest("ssap://audio/getStatus", null, "subscribe");
         connReqId = sendRequest("ssap://com.webos.service.connectionmanager/getinfo", null, "request");
         appsReqId = sendRequest("ssap://com.webos.applicationManager/listLaunchPoints", null, "request");
         inputsReqId = sendRequest("ssap://tv/getExternalInputList", null, "request");
@@ -915,13 +949,52 @@ public final class WebOsClient {
         }
     }
 
-    public void volumeUp() { sendRequest("ssap://audio/volumeUp", null, "request"); }
-    public void volumeDown() { sendRequest("ssap://audio/volumeDown", null, "request"); }
+    private void applyVolumePayload(JSONObject payload) {
+        JSONObject vs = payload.optJSONObject("volumeStatus");
+        JSONObject src = vs != null ? vs : payload;
+        String scenario = src.optString("scenario", payload.optString("scenario", ""));
+        boolean volumeSupported = src.optBoolean("supportvolume",
+                !scenario.contains("ext_speaker"));
+        if (!volumeSupported) {
+            // HDMI-ARC / external speakers report an unsynced shadow counter when supportvolume is false
+            volume = -1;
+        } else if (src.has("volume")) {
+            volume = src.optInt("volume", volume);
+        }
+        if (src.has("muted")) muted = src.optBoolean("muted", muted);
+        else if (src.has("muteStatus")) muted = src.optBoolean("muteStatus", muted);
+        else if (src.has("mute")) muted = src.optBoolean("mute", muted);
+        final int v = volume;
+        final boolean m = muted;
+        mainHandler.post(() -> cb.onVolumeChanged(v, m));
+    }
+
+    private final Runnable pollVolumeTask = () -> {
+        if (state == State.CONNECTED) {
+            volPollReqId = sendRequest("ssap://audio/getVolume", null, "request");
+        }
+    };
+
+    private void scheduleVolumeSync() {
+        mainHandler.removeCallbacks(pollVolumeTask);
+        mainHandler.postDelayed(pollVolumeTask, 450);
+    }
+
+    public void volumeUp() {
+        sendRequest("ssap://audio/volumeUp", null, "request");
+        scheduleVolumeSync();
+    }
+
+    public void volumeDown() {
+        sendRequest("ssap://audio/volumeDown", null, "request");
+        scheduleVolumeSync();
+    }
 
     public void toggleMute() {
         try {
             muted = !muted;
             sendRequest("ssap://audio/setMute", new JSONObject().put("mute", muted), "request");
+            scheduleVolumeSync();
         } catch (Exception ignored) {}
     }
 

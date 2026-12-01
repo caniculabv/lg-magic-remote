@@ -2,6 +2,7 @@ package dev.neon.lgremote;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -53,8 +54,6 @@ import java.util.List;
 public final class MainActivity extends Activity implements WebOsClient.Callback {
     private static final int ACCENT = 0xFFFF2E63;
     private static final int ACCENT_DARK = 0xFFE11D48;
-    private static final int JELLY_PURPLE = 0xFF8B5CF6;
-    private static final int JELLY_BLUE = 0xFF00A4DC;
 
     private boolean isLight;
     private int BG;
@@ -81,6 +80,14 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     private static final int IC_KEYBOARD = 2;
     private static final int IC_REFRESH = 3;
     private static final int IC_GUIDE = 4;
+    private static final int IC_PLUS = 5;
+    private static final int IC_MINUS = 6;
+    private static final int IC_CH_UP = 7;
+    private static final int IC_CH_DOWN = 8;
+    private static final int IC_HOME = 9;
+    private static final int IC_BACK = 10;
+    private static final int IC_MENU = 11;
+    private static final int IC_EXIT = 12;
 
     private WebOsClient tv;
     private ChannelLogoLoader logoLoader;
@@ -89,6 +96,8 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     private TextView statusLabel;
     private ImageView powerBtn;
     private LinearLayout channelCard;
+    private FrameLayout chLogoBox;
+    private GradientDrawable chLogoBg;
     private ImageView chLogoImg;
     private TextView chLogoFallback;
     private TextView chNameView;
@@ -223,6 +232,9 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     @Override
     protected void onStart() {
         super.onStart();
+        if (tv != null && tv.getState() == WebOsClient.State.DISCONNECTED && tv.shouldAutoStayConnected()) {
+            tv.connect();
+        }
     }
 
     @Override
@@ -230,9 +242,6 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         wasConnectedBeforeConfig = isChangingConfigurations() && tv != null && tv.getState() != WebOsClient.State.DISCONNECTED;
         if (epgController != null) epgController.onPause();
         if (chShowView != null) chShowView.setSelected(false);
-        if (tv != null && tv.getState() != WebOsClient.State.DISCONNECTED) {
-            tv.disconnect();
-        }
         super.onStop();
     }
 
@@ -248,6 +257,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     @Override
     protected void onDestroy() {
         if (isFinishing()) initialConnectDone = false;
+        if (!isChangingConfigurations()) stopKeepAliveService();
         if (tv != null) tv.disconnect();
         if (xmltvLoader != null) xmltvLoader.shutdown();
         if (logoLoader != null) logoLoader.shutdown();
@@ -312,7 +322,8 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         statusPill.setGravity(Gravity.CENTER_VERTICAL);
         statusPill.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 22));
         statusPill.setPadding(dp(12), dp(0), dp(12), dp(0));
-        statusPill.setOnClickListener(v -> { haptic(v); showTvSettingsDialog(null); });
+        statusPill.setOnClickListener(v -> showTvSettingsDialog(null));
+        attachPressHaptic(statusPill);
 
         statusDot = new View(this);
         GradientDrawable dotBg = new GradientDrawable();
@@ -361,61 +372,58 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         remote.setOrientation(LinearLayout.VERTICAL);
         remotePage = remote;
 
-        // Dedicated "Now Playing / Last Channel" Card (expanded fixed height so channel & show read clearly)
+        // Dedicated "Now Playing / Last Channel" Card (64dp height with original inner content sizes preserved)
         channelCard = buildChannelCard();
         LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(86));
-        chLp.bottomMargin = dp(10);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(64));
+        chLp.bottomMargin = dp(8);
         remote.addView(channelCard, chLp);
 
         // Optional inline keyboard bar
         keyboardBar = buildKeyboardBar();
         keyboardBar.setVisibility(View.GONE);
-        remote.addView(keyboardBar, lpMatchWrap(0, 10));
+        remote.addView(keyboardBar, lpMatchWrap(0, 8));
 
-        // 2. Volume / Navigation / Channel Deck
+        // 2. Narrow Volume Rocker | 3x4 Numeric Keypad (with LIST / 0 / MUTE) | Narrow Channel Rocker
         LinearLayout midRow = new LinearLayout(this);
         midRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        LinearLayout volCol = makeRocker("VOL +", "MUTE", "VOL −",
+        LinearLayout volCol = makeSlimRocker(IC_PLUS, "VOL", IC_MINUS,
                 v -> tv.volumeUp(),
-                v -> tv.toggleMute(),
                 v -> tv.volumeDown());
-        muteBtn = (TextView) volCol.getChildAt(1);
-        midRow.addView(volCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        midRow.addView(volCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.56f));
 
-        LinearLayout utilCol = new LinearLayout(this);
-        utilCol.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams utilLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.38f);
-        utilLp.leftMargin = dp(8);
-        utilLp.rightMargin = dp(8);
+        LinearLayout numPad = buildNumericPad();
+        LinearLayout.LayoutParams numLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.88f);
+        numLp.leftMargin = dp(7);
+        numLp.rightMargin = dp(7);
+        midRow.addView(numPad, numLp);
 
-        LinearLayout uRow1 = new LinearLayout(this);
-        uRow1.addView(makeKey("HOME", TEXT, 14, v -> tv.sendButton("HOME")), weightLp(0, 1f, dp(4)));
-        uRow1.addView(makeKey("BACK", TEXT, 14, v -> tv.sendButton("BACK")), weightLp(dp(4), 1f, 0));
-        utilCol.addView(uRow1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        LinearLayout uRow2 = new LinearLayout(this);
-        uRow2.addView(makeKey("MENU", TEXT_DIM, 13, v -> tv.sendButton("MENU")), weightLp(0, 1f, dp(4)));
-        uRow2.addView(makeKey("EXIT", TEXT_DIM, 13, v -> tv.sendButton("EXIT")), weightLp(dp(4), 1f, 0));
-        LinearLayout.LayoutParams u2Lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        u2Lp.topMargin = dp(6);
-        utilCol.addView(uRow2, u2Lp);
-
-        midRow.addView(utilCol, utilLp);
-
-        LinearLayout chCol = makeRocker("CH +", "LIST", "CH −",
+        LinearLayout chCol = makeSlimRocker(IC_CH_UP, "CH", IC_CH_DOWN,
                 v -> tv.sendButton("CHANNELUP"),
-                v -> tv.sendButton("LIST"),
                 v -> tv.sendButton("CHANNELDOWN"));
-        midRow.addView(chCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        midRow.addView(chCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.56f));
 
         LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.94f);
-        midLp.bottomMargin = dp(10);
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.15f);
+        midLp.bottomMargin = dp(8);
         remote.addView(midRow, midLp);
 
-        // 3. Mode Toggle (D-Pad | Touchpad)
+        // 3. Center Interactive Zone (Magic Wheel D-Pad with Corner Keys, or Touchpad)
+        FrameLayout centerBox = new FrameLayout(this);
+        dpadView = buildDpad();
+        touchpadView = buildTouchpad();
+        touchpadView.setVisibility(View.GONE);
+        centerBox.addView(dpadView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        centerBox.addView(touchpadView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams centerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.45f);
+        centerLp.bottomMargin = dp(8);
+        remote.addView(centerBox, centerLp);
+
+        // 4. Mode Toggle (D-Pad | Touchpad) placed below the wheel card
         LinearLayout modeSwitch = new LinearLayout(this);
         modeSwitch.setOrientation(LinearLayout.HORIZONTAL);
         GradientDrawable trackBg = new GradientDrawable(
@@ -427,23 +435,9 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
 
         modeDpadBtn = makeModeTab("D-PAD", true, v -> setPadMode(false));
         modePadBtn = makeModeTab("TOUCHPAD", false, v -> setPadMode(true));
-        modeSwitch.addView(modeDpadBtn, new LinearLayout.LayoutParams(0, dp(32), 1f));
-        modeSwitch.addView(modePadBtn, new LinearLayout.LayoutParams(0, dp(32), 1f));
-        remote.addView(modeSwitch, lpMatchWrap(0, 10));
-
-        // 4. Center Interactive Zone (Magic Wheel D-Pad or Touchpad)
-        FrameLayout centerBox = new FrameLayout(this);
-        dpadView = buildDpad();
-        touchpadView = buildTouchpad();
-        touchpadView.setVisibility(View.GONE);
-        centerBox.addView(dpadView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        centerBox.addView(touchpadView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        LinearLayout.LayoutParams centerLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.62f);
-        centerLp.bottomMargin = dp(10);
-        remote.addView(centerBox, centerLp);
+        modeSwitch.addView(modeDpadBtn, new LinearLayout.LayoutParams(0, dp(30), 1f));
+        modeSwitch.addView(modePadBtn, new LinearLayout.LayoutParams(0, dp(30), 1f));
+        remote.addView(modeSwitch, lpMatchWrap(0, 8));
 
         // 5. Quick Apps Row (Jellyfin featured + other apps, no Netflix/Prime)
         HorizontalScrollView appsScroll = new HorizontalScrollView(this);
@@ -452,7 +446,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         appsRow = new LinearLayout(this);
         appsRow.setOrientation(LinearLayout.HORIZONTAL);
         appsScroll.addView(appsRow);
-        remote.addView(appsScroll, lpMatchWrap(0, 10));
+        remote.addView(appsScroll, lpMatchWrap(0, 8));
 
         // 7. Quick Inputs Row (HDMI 1 / 2 / 3)
         HorizontalScrollView inputsScroll = new HorizontalScrollView(this);
@@ -486,81 +480,89 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 22));
-        card.setPadding(dp(12), dp(10), dp(14), dp(10));
-        card.setOnClickListener(v -> { haptic(v); tv.onChannelCardClicked(); });
+        card.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 20));
+        card.setPadding(dp(10), dp(5), dp(12), dp(5));
+        card.setOnClickListener(v -> tv.onChannelCardClicked());
+        attachPressHaptic(card);
 
-        // Frosted white/pearl logo badge so real broadcast logos pop crisply
-        FrameLayout logoBox = new FrameLayout(this);
-        GradientDrawable logoBg = new GradientDrawable();
-        logoBg.setColor(0xFFF8FAFC);
-        logoBg.setCornerRadius(dp(14));
-        logoBg.setStroke(dp(1), isLight ? 0xFFCBD5E1 : 0xFF334155);
-        logoBox.setBackground(logoBg);
-        logoBox.setPadding(dp(6), dp(5), dp(6), dp(5));
+        // Full-bleed adaptive logo pill (edge-matched background or transparent framing, clipped to rounded corners)
+        chLogoBox = new FrameLayout(this);
+        chLogoBg = new GradientDrawable();
+        chLogoBg.setColor(SURF_ALT);
+        chLogoBg.setCornerRadius(dp(12));
+        chLogoBox.setBackground(chLogoBg);
+        chLogoBox.setClipToOutline(true);
 
         chLogoFallback = new TextView(this);
         chLogoFallback.setTextColor(Color.WHITE);
         chLogoFallback.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         chLogoFallback.setTypeface(Typeface.DEFAULT_BOLD);
         chLogoFallback.setGravity(Gravity.CENTER);
-        logoBox.addView(chLogoFallback, new FrameLayout.LayoutParams(
+        chLogoBox.addView(chLogoFallback, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         chLogoImg = new ImageView(this);
-        chLogoImg.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        logoBox.addView(chLogoImg, new FrameLayout.LayoutParams(
+        chLogoImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        chLogoBox.addView(chLogoImg, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(dp(76), dp(56));
-        lLp.rightMargin = dp(13);
-        card.addView(logoBox, lLp);
+        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(dp(72), dp(52));
+        lLp.rightMargin = dp(12);
+        card.addView(chLogoBox, lLp);
 
-        // Channel Name + Channel Number + Running TV Show
+        // Center column: Channel Name + Running TV Show
         LinearLayout infoCol = new LinearLayout(this);
         infoCol.setOrientation(LinearLayout.VERTICAL);
-
-        LinearLayout topLine = new LinearLayout(this);
-        topLine.setOrientation(LinearLayout.HORIZONTAL);
-        topLine.setGravity(Gravity.CENTER_VERTICAL);
+        infoCol.setGravity(Gravity.CENTER_VERTICAL);
 
         chNameView = new TextView(this);
         chNameView.setTextColor(TEXT);
-        chNameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        chNameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
         chNameView.setTypeface(Typeface.DEFAULT_BOLD);
         chNameView.setSingleLine(true);
         chNameView.setEllipsize(TextUtils.TruncateAt.END);
-        topLine.addView(chNameView, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        chNumView = new TextView(this);
-        chNumView.setTextColor(CYAN);
-        chNumView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        chNumView.setTypeface(Typeface.DEFAULT_BOLD);
-        chNumView.setPadding(dp(8), 0, 0, 0);
-        topLine.addView(chNumView);
-
-        infoCol.addView(topLine);
+        infoCol.addView(chNameView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         chShowView = new TextView(this);
         chShowView.setTextColor(TEXT_DIM);
         chShowView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         chShowView.setMaxLines(2);
+        chShowView.setLineSpacing(0f, 0.94f);
         chShowView.setEllipsize(TextUtils.TruncateAt.END);
-        chShowView.setPadding(0, dp(3), 0, 0);
+        chShowView.setPadding(0, dp(2), 0, 0);
         infoCol.addView(chShowView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         card.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        // Right column: Status Badge (LIVE / LAST / SWITCH) + Channel Number centered together
+        LinearLayout rightCol = new LinearLayout(this);
+        rightCol.setOrientation(LinearLayout.VERTICAL);
+        rightCol.setGravity(Gravity.CENTER);
+
         chBadgeView = new TextView(this);
-        chBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        chBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         chBadgeView.setTypeface(Typeface.DEFAULT_BOLD);
-        chBadgeView.setPadding(dp(10), dp(5), dp(10), dp(5));
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+        chBadgeView.setGravity(Gravity.CENTER);
+        chBadgeView.setPadding(dp(9), dp(3), dp(9), dp(3));
+        rightCol.addView(chBadgeView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        chNumView = new TextView(this);
+        chNumView.setTextColor(CYAN);
+        chNumView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        chNumView.setTypeface(Typeface.DEFAULT_BOLD);
+        chNumView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams numLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bLp.leftMargin = dp(10);
-        card.addView(chBadgeView, bLp);
+        numLp.topMargin = dp(4);
+        rightCol.addView(chNumView, numLp);
+
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rLp.leftMargin = dp(10);
+        card.addView(rightCol, rLp);
 
         return card;
     }
@@ -648,10 +650,22 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     private View buildDpad() {
         FrameLayout card = new FrameLayout(this);
         card.setBackground(cardBg(26));
-        card.setPadding(dp(12), dp(12), dp(12), dp(12));
+        card.setPadding(dp(9), dp(9), dp(9), dp(9));
         card.addView(new MagicWheelView(), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+
+        int priNavFg = isLight ? 0xFF1E293B : 0xFFE2E8F0;
+        addDpadCornerBtn(card, IC_HOME, "HOME", priNavFg, Gravity.TOP | Gravity.START, v -> tv.sendButton("HOME"));
+        addDpadCornerBtn(card, IC_MENU, "MENU", TEXT_DIM, Gravity.TOP | Gravity.END, v -> tv.sendButton("MENU"));
+        addDpadCornerBtn(card, IC_BACK, "BACK", priNavFg, Gravity.BOTTOM | Gravity.START, v -> tv.sendButton("BACK"));
+        addDpadCornerBtn(card, IC_EXIT, "EXIT", TEXT_DIM, Gravity.BOTTOM | Gravity.END, v -> tv.sendButton("EXIT"));
         return card;
+    }
+
+    private void addDpadCornerBtn(FrameLayout parent, int icon, String label, int fg, int gravity, View.OnClickListener click) {
+        LinearLayout tile = makeNavTile(icon, label, fg, click);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(58), dp(46), gravity);
+        parent.addView(tile, lp);
     }
 
     /** Glossy Magic Remote wheel + D-pad ring adapted to LG Remote's dark/light palette. */
@@ -722,18 +736,18 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             }
 
             // Center wheel recess
-            c.drawCircle(cx, cy, r * 0.43f, wellPaint);
+            c.drawCircle(cx, cy, r * 0.41f, wellPaint);
 
             // Directional chevrons on ring
-            float d = r * 0.71f;
+            float d = r * 0.70f;
             float a = Math.max(dp(5), r * 0.065f);
             drawChevron(c, cx, cy - d, a, 0);
             drawChevron(c, cx + d, cy, a, 1);
             drawChevron(c, cx, cy + d, a, 2);
             drawChevron(c, cx - d, cy, a, 3);
 
-            // Crimson cylindrical ribbed scroll-wheel pill (no text)
-            float ww = r * 0.25f;
+            // Balanced Magic Remote cylindrical ribbed scroll-wheel roller
+            float ww = r * 0.155f;
             float wh = r * 0.36f;
             RectF pill = new RectF(cx - ww, cy - wh, cx + ww, cy + wh);
             c.drawRoundRect(pill, ww, ww, wheelPaint);
@@ -746,7 +760,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             float step = wh * 0.175f;
             for (int k = -3; k <= 3; k++) {
                 float ry = cy + k * step;
-                float halfW = ww * (Math.abs(k) == 3 ? 0.55f : 0.72f);
+                float halfW = ww * (Math.abs(k) == 3 ? 0.52f : 0.68f);
                 c.drawLine(cx - halfW, ry, cx + halfW, ry, ridgePaint);
                 c.drawLine(cx - halfW, ry + grooveW, cx + halfW, ry + grooveW, ridgeHiPaint);
             }
@@ -790,12 +804,17 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                     activeZone = -1;
                 }
                 invalidate();
-                return activeZone != -1;
+                if (activeZone != -1) {
+                    haptic(this);
+                    return true;
+                }
+                return false;
             } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
                 if (activeZone == 4 && Math.abs(e.getY() - downY) > dp(10)) {
                     scrolled = true;
                     float step = e.getY() - lastY;
                     if (Math.abs(step) > dp(10)) {
+                        hapticTick(this);
                         tv.scrollPointer(step > 0 ? 1 : -1);
                         lastY = e.getY();
                     }
@@ -803,7 +822,6 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                 return true;
             } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
                 if (!scrolled && activeZone != -1) {
-                    haptic(this);
                     if (activeZone == 4) tv.sendButton("ENTER");
                     else if (activeZone == 0) tv.sendButton("UP");
                     else if (activeZone == 1) tv.sendButton("RIGHT");
@@ -870,6 +888,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                     if (e.getPointerCount() >= 2) {
                         scrollAccum += dy;
                         if (Math.abs(scrollAccum) > dp(12)) {
+                            hapticTick(v);
                             tv.scrollPointer(scrollAccum > 0 ? 1 : -1);
                             scrollAccum = 0;
                         }
@@ -933,6 +952,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                 b.setText(info.name + "  (" + info.ip + ")");
                 b.setAllCaps(false);
                 box.addView(b);
+                attachPressHaptic(b);
                 b.setOnClickListener(v -> {
                     if (dlgRef[0] != null) dlgRef[0].dismiss();
                     tv.selectTv(info);
@@ -950,7 +970,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         macEdit.setText(tv.getSavedMac());
         box.addView(macEdit);
 
-        dlgRef[0] = new AlertDialog.Builder(this)
+        AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("LG webOS TV")
                 .setView(box)
                 .setPositiveButton("Connect", (d, w) -> {
@@ -963,6 +983,11 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+        dlgRef[0] = dlg;
+        for (int which : new int[]{AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEUTRAL, AlertDialog.BUTTON_NEGATIVE}) {
+            Button btn = dlg.getButton(which);
+            if (btn != null) attachPressHaptic(btn);
+        }
     }
 
     // --- WebOsClient.Callback ---
@@ -988,6 +1013,11 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             powerColor = nextPowerColor;
             powerBtn.setImageDrawable(makeVectorIcon(IC_POWER, powerColor));
         }
+        if (state == WebOsClient.State.CONNECTED) {
+            startKeepAliveService(tv.getSavedName());
+        } else if (state == WebOsClient.State.DISCONNECTED) {
+            stopKeepAliveService();
+        }
         if (state != WebOsClient.State.CONNECTED) {
             muteBtn.setText("MUTE");
             muteBtn.setTextColor(TEXT_DIM);
@@ -996,6 +1026,20 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         if (epgController != null) {
             epgController.onConnectionStateChanged(state);
         }
+    }
+
+    private void startKeepAliveService(String tvName) {
+        try {
+            Intent svc = new Intent(this, TvKeepAliveService.class);
+            svc.putExtra(TvKeepAliveService.EXTRA_TV_NAME, tvName);
+            startForegroundService(svc);
+        } catch (Exception ignored) {}
+    }
+
+    private void stopKeepAliveService() {
+        try {
+            stopService(new Intent(this, TvKeepAliveService.class));
+        } catch (Exception ignored) {}
     }
 
     private void setEpgPageOpen(boolean open) {
@@ -1052,35 +1096,39 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         if (info == null || (info.name.isEmpty() && info.number.isEmpty())) {
             chNameView.setText("No channel yet");
             chNumView.setText("");
+            chNumView.setVisibility(View.GONE);
             chShowView.setText(connected ? "Waiting for TV channel..." : "Turn on TV to sync channel");
             chBadgeView.setText("TV");
             chBadgeView.setTextColor(TEXT_DIM);
-            chBadgeView.setBackground(pillSolid(SURF_ALT, 8));
-            chLogoImg.setImageDrawable(null);
-            chLogoFallback.setVisibility(View.VISIBLE);
-            chLogoFallback.setText("TV");
-            chLogoFallback.setBackground(pillSolid(0xFF475569, 8));
+            chBadgeView.setBackground(pillSolid(SURF_ALT, 9));
+            ChannelLogoLoader.showLogoFallback(chLogoBox, chLogoBg, chLogoImg, chLogoFallback, "TV", 0xFF475569, 12);
             return;
         }
 
         chNameView.setText(info.name.isEmpty() ? ("Channel " + info.number) : info.name);
-        chNumView.setText(info.number.isEmpty() ? "" : ("CH " + info.number));
+        if (info.number.isEmpty()) {
+            chNumView.setText("");
+            chNumView.setVisibility(View.GONE);
+        } else {
+            chNumView.setText("CH " + info.number);
+            chNumView.setVisibility(View.VISIBLE);
+        }
 
         if (!connected) {
             setShowText(info.show.isEmpty() ? "Last channel • TV off" : ("Last: " + info.show), false);
             chBadgeView.setText("LAST");
             chBadgeView.setTextColor(TEXT_DIM);
-            chBadgeView.setBackground(pillOutlined(SURF_ALT, STROKE, 8));
+            chBadgeView.setBackground(pillOutlined(SURF_ALT, STROKE, 9));
         } else if (info.isLive) {
             setShowText(info.show.isEmpty() ? "Live TV" : info.show, true);
             chBadgeView.setText("LIVE");
             chBadgeView.setTextColor(Color.WHITE);
-            chBadgeView.setBackground(pillSolid(GREEN, 8));
+            chBadgeView.setBackground(pillSolid(GREEN, 9));
         } else {
             setShowText(info.show.isEmpty() ? "Last TV channel" : info.show, false);
             chBadgeView.setText("SWITCH");
             chBadgeView.setTextColor(CYAN);
-            chBadgeView.setBackground(pillOutlined(SURF_ALT, CYAN, 8));
+            chBadgeView.setBackground(pillOutlined(SURF_ALT, CYAN, 9));
         }
 
         String key = ChannelLogoLoader.normalize(ChannelLogoLoader.stripSuffix(info.name));
@@ -1088,20 +1136,13 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         Bitmap cached = logoLoader.loadCachedExact(info.name);
         if (cached == null && !connected) cached = logoLoader.loadCached(info.name);
         if (cached != null) {
-            chLogoImg.setImageBitmap(cached);
-            chLogoImg.setVisibility(View.VISIBLE);
-            chLogoFallback.setVisibility(View.GONE);
+            ChannelLogoLoader.bindLogo(chLogoBox, chLogoBg, chLogoImg, chLogoFallback, cached, 12, isLight);
         } else {
-            chLogoImg.setImageDrawable(null);
-            chLogoImg.setVisibility(View.GONE);
-            chLogoFallback.setVisibility(View.VISIBLE);
-            chLogoFallback.setText(makeInitials(info.name, info.number));
-            chLogoFallback.setBackground(pillSolid(pickChannelColor(info.name), 8));
+            ChannelLogoLoader.showLogoFallback(chLogoBox, chLogoBg, chLogoImg, chLogoFallback,
+                    makeInitials(info.name, info.number), pickChannelColor(info.name), 12);
             logoLoader.loadAsync(info.name, info.imgUrl, (loadedKey, bmp) -> {
                 if (loadedKey.equals(activeChannelKey) && bmp != null) {
-                    chLogoImg.setImageBitmap(bmp);
-                    chLogoImg.setVisibility(View.VISIBLE);
-                    chLogoFallback.setVisibility(View.GONE);
+                    ChannelLogoLoader.bindLogo(chLogoBox, chLogoBg, chLogoImg, chLogoFallback, bmp, 12, isLight);
                 }
             });
         }
@@ -1176,64 +1217,302 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         boolean fillEqual = count <= 4;
         for (int i = 0; i < count; i++) {
             final WebOsClient.AppItem item = items.get(i);
-            String lid = item.id.toLowerCase();
-            String ltitle = item.label.toLowerCase();
-
-            TextView btn = new TextView(this);
-            btn.setText(!isInputRow ? "▶  " + item.label : item.label);
-            btn.setTextColor(!isInputRow ? Color.WHITE : CYAN);
-            btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, (!isInputRow && count >= 4) ? 12 : (!isInputRow ? 14 : 14));
-            btn.setTypeface(Typeface.DEFAULT_BOLD);
-            btn.setGravity(Gravity.CENTER);
-            btn.setSingleLine(true);
-            int hPad = (!isInputRow && count >= 4) ? dp(4) : dp(12);
-            btn.setPadding(hPad, 0, hPad, 0);
-
-            if (!isInputRow) {
-                int[] colors = appGradient(lid, ltitle);
-                GradientDrawable jg = new GradientDrawable(
-                        GradientDrawable.Orientation.LEFT_RIGHT, colors);
-                jg.setCornerRadius(dp(18));
-                GradientDrawable mask = new GradientDrawable();
-                mask.setColor(Color.WHITE);
-                mask.setCornerRadius(dp(18));
-                btn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), jg, mask));
-            } else {
-                btn.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 18));
-            }
-            btn.setOnClickListener(v -> { haptic(v); tv.launch(item); });
-
+            View btn = isInputRow ? buildInputButton(item) : buildAppButton(item);
             LinearLayout.LayoutParams lp;
             if (fillEqual) {
-                lp = new LinearLayout.LayoutParams(0, dp(isInputRow ? 44 : 48), 1f);
+                lp = new LinearLayout.LayoutParams(0, dp(isInputRow ? 44 : 46), 1f);
             } else {
-                lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(isInputRow ? 44 : 48));
+                lp = new LinearLayout.LayoutParams(
+                        isInputRow ? ViewGroup.LayoutParams.WRAP_CONTENT : dp(72),
+                        dp(isInputRow ? 44 : 46));
             }
-            if (i > 0) lp.leftMargin = dp(count >= 4 && !isInputRow ? 6 : 8);
+            if (i > 0) lp.leftMargin = dp(8);
             row.addView(btn, lp);
         }
     }
 
-    private static int[] appGradient(String id, String title) {
-        if (id.contains("jellyfin") || title.contains("jellyfin")) {
-            return new int[]{JELLY_PURPLE, JELLY_BLUE};
+    private LinearLayout buildInputButton(final WebOsClient.AppItem item) {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER);
+        pill.setPadding(dp(10), 0, dp(10), 0);
+        pill.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 18));
+        pill.setClipToOutline(true);
+
+        ImageView icon = new ImageView(this);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        icon.setImageDrawable(makeInputIconDrawable(item.id, item.label));
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(17), dp(14));
+        iLp.rightMargin = dp(6);
+        pill.addView(icon, iLp);
+
+        TextView label = new TextView(this);
+        label.setText(item.label);
+        label.setTextColor(TEXT);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setSingleLine(true);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        pill.addView(label);
+
+        pill.setOnClickListener(click -> tv.launch(item));
+        attachPressHaptic(pill);
+        return pill;
+    }
+
+    /** Crisp native-DPI HDMI/source connector icon matching top-bar and Quick App vector linework. */
+    private Drawable makeInputIconDrawable(String rawId, String rawLabel) {
+        final String id = rawId == null ? "" : rawId.toLowerCase(java.util.Locale.US);
+        final String label = rawLabel == null ? "" : rawLabel.toLowerCase(java.util.Locale.US);
+        final boolean isUsb = id.contains("usb") || label.contains("usb");
+
+        return new Drawable() {
+            private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+            {
+                stroke.setColor(CYAN);
+                stroke.setStyle(Paint.Style.STROKE);
+                stroke.setStrokeCap(Paint.Cap.ROUND);
+                stroke.setStrokeJoin(Paint.Join.ROUND);
+                fill.setColor(CYAN);
+                fill.setStyle(Paint.Style.FILL);
+            }
+
+            @Override
+            public void draw(Canvas c) {
+                android.graphics.Rect b = getBounds();
+                float w = b.width(), h = b.height();
+                if (w <= 0 || h <= 0) return;
+                float cx = b.exactCenterX(), cy = b.exactCenterY();
+                stroke.setStrokeWidth(Math.max(2f, Math.min(w, h) * 0.13f));
+
+                if (isUsb) {
+                    float r = Math.min(w, h) * 0.36f;
+                    c.drawCircle(cx, cy + r * 0.45f, r * 0.28f, fill);
+                    c.drawLine(cx, cy + r * 0.45f, cx, cy - r * 0.9f, stroke);
+                    Path tip = new Path();
+                    tip.moveTo(cx, cy - r * 1.05f);
+                    tip.lineTo(cx - r * 0.25f, cy - r * 0.65f);
+                    tip.lineTo(cx + r * 0.25f, cy - r * 0.65f);
+                    tip.close();
+                    c.drawPath(tip, fill);
+                } else {
+                    // Clean geometric HDMI connector trapezoid + interior pin contact bar
+                    float hwTop = w * 0.43f;
+                    float hwBot = w * 0.31f;
+                    float hh = h * 0.37f;
+                    float notchY = cy + hh * 0.12f;
+                    Path p = new Path();
+                    p.moveTo(cx - hwTop, cy - hh);
+                    p.lineTo(cx + hwTop, cy - hh);
+                    p.lineTo(cx + hwTop, notchY);
+                    p.lineTo(cx + hwBot, cy + hh);
+                    p.lineTo(cx - hwBot, cy + hh);
+                    p.lineTo(cx - hwTop, notchY);
+                    p.close();
+                    c.drawPath(p, stroke);
+                    c.drawLine(cx - hwBot * 0.68f, cy - hh * 0.08f, cx + hwBot * 0.68f, cy - hh * 0.08f, stroke);
+                }
+            }
+
+            @Override public void setAlpha(int alpha) { stroke.setAlpha(alpha); fill.setAlpha(alpha); }
+            @Override public void setColorFilter(ColorFilter cf) { stroke.setColorFilter(cf); fill.setColorFilter(cf); }
+            @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        };
+    }
+
+    private FrameLayout buildAppButton(final WebOsClient.AppItem item) {
+        FrameLayout box = new FrameLayout(this);
+        box.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 18));
+        box.setClipToOutline(true);
+        box.setContentDescription(item.label);
+
+        Drawable vectorLogo = makeAppLogoDrawable(item.id, item.label);
+        if (vectorLogo != null) {
+            ImageView iconImg = new ImageView(this);
+            iconImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            iconImg.setPadding(dp(10), dp(8), dp(10), dp(8));
+            iconImg.setImageDrawable(vectorLogo);
+            box.addView(iconImg, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            TextView fallback = new TextView(this);
+            fallback.setText(item.label);
+            fallback.setTextColor(TEXT);
+            fallback.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            fallback.setTypeface(Typeface.DEFAULT_BOLD);
+            fallback.setGravity(Gravity.CENTER);
+            fallback.setSingleLine(true);
+            fallback.setEllipsize(TextUtils.TruncateAt.END);
+            fallback.setPadding(dp(6), 0, dp(6), 0);
+            box.addView(fallback, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            ImageView iconImg = new ImageView(this);
+            iconImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            box.addView(iconImg, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            final String key = "_app_" + ChannelLogoLoader.normalize(item.id);
+            iconImg.setTag(key);
+            Bitmap cached = logoLoader.loadCachedAppIcon(item.id);
+            if (cached != null) {
+                iconImg.setImageBitmap(cached);
+                iconImg.setPadding(dp(8), dp(7), dp(8), dp(7));
+                fallback.setVisibility(View.GONE);
+            } else {
+                iconImg.setVisibility(View.GONE);
+                fallback.setVisibility(View.VISIBLE);
+                if (!item.iconUrl.isEmpty()) {
+                    logoLoader.loadAppIcon(item.id, item.iconUrl, (loadedKey, bmp) -> {
+                        if (loadedKey.equals(iconImg.getTag()) && bmp != null) {
+                            iconImg.setImageBitmap(bmp);
+                            iconImg.setPadding(dp(8), dp(7), dp(8), dp(7));
+                            iconImg.setVisibility(View.VISIBLE);
+                            fallback.setVisibility(View.GONE);
+                        }
+                    });
+                }
+            }
         }
-        if (id.contains("litefin") || title.contains("litefin")) {
-            return new int[]{0xFF6366F1, 0xFF06B6D4};
+
+        box.setOnClickListener(click -> tv.launch(item));
+        attachPressHaptic(box);
+        return box;
+    }
+
+    /** Resolution-independent brand logos drawn at native DPI cleanly integrated into the frosted pill style. */
+    private Drawable makeAppLogoDrawable(String rawId, String rawLabel) {
+        final String id = rawId == null ? "" : rawId.toLowerCase(java.util.Locale.US);
+        final String label = rawLabel == null ? "" : rawLabel.toLowerCase(java.util.Locale.US);
+
+        final int brand;
+        if (id.contains("jellyfin") || id.contains("litefin") || label.contains("jellyfin") || label.contains("litefin")) {
+            brand = 1;
+        } else if (id.contains("hbo") || id.contains("wbd") || label.contains("hbo") || label.equals("max")) {
+            brand = 2;
+        } else if (id.contains("youtube") || label.contains("youtube")) {
+            brand = 3;
+        } else if (id.contains("browser") || label.contains("browser")) {
+            brand = 4;
+        } else if (id.contains("livetv") || label.contains("live tv")) {
+            brand = 5;
+        } else {
+            return null;
         }
-        if (id.contains("hbo") || id.contains("wbd") || title.contains("hbo") || title.equals("max")) {
-            return new int[]{0xFF0A196E, 0xFF004CE0};
-        }
-        if (id.contains("youtube") || title.contains("youtube")) {
-            return new int[]{0xFFFF2E4C, 0xFFB91C1C};
-        }
-        if (id.contains("livetv") || title.contains("live tv")) {
-            return new int[]{0xFF10B981, 0xFF047857};
-        }
-        if (id.contains("browser") || title.contains("browser")) {
-            return new int[]{0xFF0284C7, 0xFF0F766E};
-        }
-        return new int[]{0xFF3B82F6, 0xFF1D4ED8};
+
+        return new Drawable() {
+            private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            {
+                fill.setStyle(Paint.Style.FILL);
+                stroke.setStyle(Paint.Style.STROKE);
+                stroke.setStrokeCap(Paint.Cap.ROUND);
+                stroke.setStrokeJoin(Paint.Join.ROUND);
+            }
+
+            @Override
+            public void draw(Canvas c) {
+                android.graphics.Rect b = getBounds();
+                float w = b.width(), h = b.height();
+                if (w <= 0 || h <= 0) return;
+                float cx = b.exactCenterX(), cy = b.exactCenterY();
+                float u = Math.min(w, h);
+
+                if (brand == 1) {
+                    // Jellyfin crystal mark (rounded triangular loop + nested inner cutout)
+                    float r = u * 0.44f;
+                    fill.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
+                            new int[]{0xFF9333EA, 0xFF06B6D4}, null, Shader.TileMode.CLAMP));
+                    Path p = new Path();
+                    p.setFillType(Path.FillType.EVEN_ODD);
+                    addRoundedTri(p, cx, cy - r * 0.94f, cx + r * 0.96f, cy + r * 0.72f, cx - r * 0.96f, cy + r * 0.72f, r * 0.34f);
+                    float ir = r * 0.44f;
+                    float iy = cy + r * 0.16f;
+                    addRoundedTri(p, cx, iy - ir * 0.9f, cx + ir * 0.96f, iy + ir * 0.72f, cx - ir * 0.96f, iy + ir * 0.72f, ir * 0.32f);
+                    c.drawPath(p, fill);
+                    fill.setShader(null);
+                } else if (brand == 2) {
+                    // HBO Max wordmark in crisp theme ink with iconic dot inside 'O'
+                    textPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                    textPaint.setColor(TEXT);
+                    textPaint.setTextSize(u * 0.56f);
+                    float hbY = cy + u * 0.04f;
+                    c.drawText("HBO", cx, hbY, textPaint);
+                    float oCenterX = cx + textPaint.measureText("HBO") * 0.315f;
+                    float oCenterY = hbY - u * 0.20f;
+                    fill.setColor(TEXT);
+                    c.drawCircle(oCenterX, oCenterY, u * 0.068f, fill);
+
+                    textPaint.setTextSize(u * 0.31f);
+                    textPaint.setColor(isLight ? 0xFF475569 : 0xFF94A3B8);
+                    textPaint.setLetterSpacing(0.18f);
+                    c.drawText("MAX", cx, cy + u * 0.39f, textPaint);
+                    textPaint.setLetterSpacing(0f);
+                } else if (brand == 3) {
+                    // YouTube crisp red rounded badge + centered white play triangle
+                    float pw = u * 0.66f;
+                    float ph = u * 0.46f;
+                    RectF rect = new RectF(cx - pw, cy - ph, cx + pw, cy + ph);
+                    fill.setShader(new LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
+                            new int[]{0xFFFF1F3D, 0xFFDC2626}, null, Shader.TileMode.CLAMP));
+                    c.drawRoundRect(rect, ph * 0.52f, ph * 0.52f, fill);
+                    fill.setShader(null);
+
+                    fill.setColor(Color.WHITE);
+                    float ts = ph * 0.48f;
+                    Path tri = new Path();
+                    tri.moveTo(cx - ts * 0.42f, cy - ts * 0.85f);
+                    tri.lineTo(cx + ts * 0.92f, cy);
+                    tri.lineTo(cx - ts * 0.42f, cy + ts * 0.85f);
+                    tri.close();
+                    c.drawPath(tri, fill);
+                } else if (brand == 4) {
+                    // Web Browser globe matching top-bar crisp cyan vector linework
+                    float r = u * 0.41f;
+                    stroke.setColor(CYAN);
+                    stroke.setStrokeWidth(Math.max(2f, u * 0.075f));
+                    c.drawCircle(cx, cy, r, stroke);
+                    c.drawOval(new RectF(cx - r * 0.48f, cy - r, cx + r * 0.48f, cy + r), stroke);
+                    c.drawLine(cx - r, cy, cx + r, cy, stroke);
+                    float hy = r * 0.50f;
+                    float hw = (float) Math.sqrt(Math.max(0f, r * r - hy * hy));
+                    c.drawLine(cx - hw, cy - hy, cx + hw, cy - hy, stroke);
+                    c.drawLine(cx - hw, cy + hy, cx + hw, cy + hy, stroke);
+                } else {
+                    textPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+                    textPaint.setTextAlign(Paint.Align.CENTER);
+                    textPaint.setColor(GREEN);
+                    textPaint.setTextSize(u * 0.5f);
+                    c.drawText("TV", cx, cy + u * 0.18f, textPaint);
+                }
+            }
+
+            private void addRoundedTri(Path p, float x0, float y0, float x1, float y1, float x2, float y2, float r) {
+                float[][] pts = {{x0, y0}, {x1, y1}, {x2, y2}};
+                for (int i = 0; i < 3; i++) {
+                    float[] prev = pts[(i + 2) % 3];
+                    float[] cur = pts[i];
+                    float[] next = pts[(i + 1) % 3];
+                    float dx1 = cur[0] - prev[0], dy1 = cur[1] - prev[1];
+                    float dx2 = next[0] - cur[0], dy2 = next[1] - cur[1];
+                    float len1 = (float) Math.hypot(dx1, dy1);
+                    float len2 = (float) Math.hypot(dx2, dy2);
+                    float sx = cur[0] - dx1 / len1 * r, sy = cur[1] - dy1 / len1 * r;
+                    float ex = cur[0] + dx2 / len2 * r, ey = cur[1] + dy2 / len2 * r;
+                    if (i == 0) p.moveTo(sx, sy);
+                    else p.lineTo(sx, sy);
+                    p.quadTo(cur[0], cur[1], ex, ey);
+                }
+                p.close();
+            }
+
+            @Override public void setAlpha(int alpha) { fill.setAlpha(alpha); stroke.setAlpha(alpha); textPaint.setAlpha(alpha); }
+            @Override public void setColorFilter(ColorFilter cf) { fill.setColorFilter(cf); stroke.setColorFilter(cf); textPaint.setColorFilter(cf); }
+            @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        };
     }
 
     @Override
@@ -1254,28 +1533,162 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
 
     // --- UI Helpers ---
 
-    private LinearLayout makeRocker(String topLbl, String midLbl, String botLbl,
-                                    View.OnClickListener onTop, View.OnClickListener onMid, View.OnClickListener onBot) {
+    private LinearLayout makeSlimRocker(int topIcon, String axisLabel, int botIcon,
+                                        View.OnClickListener onTop, View.OnClickListener onBot) {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setBackground(cardBg(22));
-        col.setPadding(dp(5), dp(5), dp(5), dp(5));
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.setBackground(brushedPodBg(24));
+        col.setPadding(dp(4), dp(5), dp(4), dp(5));
 
-        TextView t = makeKey(topLbl, TEXT, 14, onTop);
-        t.setBackground(rippleBg(Color.TRANSPARENT, 16));
-        col.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.15f));
+        int glyphFg = isLight ? 0xFF334155 : 0xFFCBD5E1;
+        col.addView(makeRockerGlyphKey(topIcon, glyphFg, onTop),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        TextView m = makeKey(midLbl, TEXT_DIM, 12, onMid);
-        m.setBackground(gradRippleBg(SURF_ALT, SURF_BOT, 12));
-        col.addView(m, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.85f));
+        TextView tag = new TextView(this);
+        tag.setText(axisLabel);
+        tag.setTextColor(TEXT_DIM);
+        tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        tag.setTypeface(Typeface.DEFAULT_BOLD);
+        tag.setLetterSpacing(0.08f);
+        tag.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tLp.topMargin = dp(2);
+        tLp.bottomMargin = dp(2);
+        col.addView(tag, tLp);
 
-        TextView b = makeKey(botLbl, TEXT, 14, onBot);
-        b.setBackground(rippleBg(Color.TRANSPARENT, 16));
-        col.addView(b, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.15f));
+        col.addView(makeRockerGlyphKey(botIcon, glyphFg, onBot),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         return col;
     }
 
-    private TextView makeKey(String label, int color, int sp, View.OnClickListener click) {
+    private LinearLayout buildNumericPad() {
+        LinearLayout pad = new LinearLayout(this);
+        pad.setOrientation(LinearLayout.VERTICAL);
+        pad.setPadding(0, dp(1), 0, dp(1));
+
+        String[][] rows = {
+                {"1", "2", "3"},
+                {"4", "5", "6"},
+                {"7", "8", "9"}
+        };
+        for (int r = 0; r < rows.length; r++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int c = 0; c < 3; c++) {
+                final String digit = rows[r][c];
+                TextView btn = makeKey(digit, TEXT, 16f, v -> tv.sendButton(digit));
+                btn.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 24));
+                row.addView(btn, weightLp(c > 0 ? dp(3) : 0, 1f, c < 2 ? dp(3) : 0));
+            }
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            if (r > 0) rLp.topMargin = dp(6);
+            pad.addView(row, rLp);
+        }
+
+        // Bottom row: LIST (left) | 0 (center) | MUTE (right)
+        LinearLayout botRow = new LinearLayout(this);
+        botRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView listBtn = makeKey("LIST", TEXT_DIM, 11.5f, v -> tv.sendButton("LIST"));
+        listBtn.setBackground(gradRippleBg(DPAD_TOP, DPAD_BOT, 24));
+        listBtn.setSingleLine(true);
+        botRow.addView(listBtn, weightLp(0, 1f, dp(3)));
+
+        TextView zeroBtn = makeKey("0", TEXT, 16f, v -> tv.sendButton("0"));
+        zeroBtn.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 24));
+        botRow.addView(zeroBtn, weightLp(dp(3), 1f, dp(3)));
+
+        muteBtn = makeKey("MUTE", TEXT_DIM, 11.5f, v -> tv.toggleMute());
+        muteBtn.setBackground(gradRippleBg(DPAD_TOP, DPAD_BOT, 24));
+        muteBtn.setSingleLine(true);
+        botRow.addView(muteBtn, weightLp(dp(3), 1f, 0));
+
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        bLp.topMargin = dp(6);
+        pad.addView(botRow, bLp);
+        return pad;
+    }
+
+    private ImageView makeRockerGlyphKey(int iconType, int fg, View.OnClickListener click) {
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.CENTER);
+        iv.setImageDrawable(fixedSizeVectorIcon(iconType, fg, dp(18)));
+        iv.setBackground(rippleBg(Color.TRANSPARENT, 18));
+        iv.setOnClickListener(click);
+        attachPressHaptic(iv);
+        return iv;
+    }
+
+    private LinearLayout makeNavTile(int iconType, String label, int fg, View.OnClickListener click) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackground(sculptedCapBg(16));
+
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setImageDrawable(makeVectorIcon(iconType, fg));
+        tile.addView(iv, new LinearLayout.LayoutParams(dp(16), dp(16)));
+
+        TextView tvLbl = new TextView(this);
+        tvLbl.setText(label);
+        tvLbl.setTextColor(fg);
+        tvLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
+        tvLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        tvLbl.setLetterSpacing(0.04f);
+        tvLbl.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tLp.topMargin = dp(2);
+        tile.addView(tvLbl, tLp);
+
+        tile.setOnClickListener(click);
+        attachPressHaptic(tile);
+        return tile;
+    }
+
+    private Drawable fixedSizeVectorIcon(int type, int color, final int sizePx) {
+        final Drawable inner = makeVectorIcon(type, color);
+        return new Drawable() {
+            @Override public void draw(Canvas c) {
+                android.graphics.Rect b = getBounds();
+                int l = b.centerX() - sizePx / 2;
+                int t = b.centerY() - sizePx / 2;
+                inner.setBounds(l, t, l + sizePx, t + sizePx);
+                inner.draw(c);
+            }
+            @Override public int getIntrinsicWidth() { return sizePx; }
+            @Override public int getIntrinsicHeight() { return sizePx; }
+            @Override public void setAlpha(int a) { inner.setAlpha(a); }
+            @Override public void setColorFilter(ColorFilter cf) { inner.setColorFilter(cf); }
+            @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        };
+    }
+
+    private GradientDrawable brushedPodBg(int radiusDp) {
+        int[] cols = isLight
+                ? new int[]{0xFFF8FAFC, 0xFFE2E8F0, 0xFFF1F5F9}
+                : new int[]{0xFF232F47, 0xFF131A29, 0xFF1D273C};
+        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR, cols);
+        d.setCornerRadius(dp(radiusDp));
+        d.setStroke(dp(1), STROKE);
+        return d;
+    }
+
+    private RippleDrawable sculptedCapBg(int radiusDp) {
+        GradientDrawable content = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, new int[]{MODE_ACT_TOP, MODE_ACT_BOT});
+        content.setCornerRadius(dp(radiusDp));
+        content.setStroke(dp(1), MODE_ACT_STROKE);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(Color.WHITE);
+        mask.setCornerRadius(dp(radiusDp));
+        return new RippleDrawable(ColorStateList.valueOf(RIPPLE_COLOR), content, mask);
+    }
+
+    private TextView makeKey(String label, int color, float sp, View.OnClickListener click) {
         TextView tvBtn = new TextView(this);
         tvBtn.setText(label);
         tvBtn.setTextColor(color);
@@ -1283,7 +1696,8 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         tvBtn.setTypeface(Typeface.DEFAULT_BOLD);
         tvBtn.setGravity(Gravity.CENTER);
         tvBtn.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 18));
-        tvBtn.setOnClickListener(v -> { haptic(v); click.onClick(v); });
+        tvBtn.setOnClickListener(click);
+        attachPressHaptic(tvBtn);
         return tvBtn;
     }
 
@@ -1303,7 +1717,8 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         shape.setShape(GradientDrawable.OVAL);
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), shape, shape));
         b.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
-        b.setOnClickListener(v -> { haptic(v); click.onClick(v); });
+        b.setOnClickListener(click);
+        attachPressHaptic(b);
         return b;
     }
 
@@ -1318,7 +1733,8 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         shape.setStroke(dp(1), STROKE);
         iv.setBackground(new RippleDrawable(ColorStateList.valueOf(RIPPLE_COLOR), shape, shape));
         iv.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
-        iv.setOnClickListener(v -> { haptic(v); click.onClick(v); });
+        iv.setOnClickListener(click);
+        attachPressHaptic(iv);
         return iv;
     }
 
@@ -1379,6 +1795,78 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                         c.drawCircle(left + s * 0.04f, y, s * 0.07f, fill);
                         c.drawLine(left + s * 0.22f, y, right, y, stroke);
                     }
+                } else if (type == IC_PLUS) {
+                    float len = r * 0.85f;
+                    stroke.setStrokeWidth(Math.max(2f, s * 0.14f));
+                    c.drawLine(cx - len, cy, cx + len, cy, stroke);
+                    c.drawLine(cx, cy - len, cx, cy + len, stroke);
+                } else if (type == IC_MINUS) {
+                    float len = r * 0.85f;
+                    stroke.setStrokeWidth(Math.max(2f, s * 0.14f));
+                    c.drawLine(cx - len, cy, cx + len, cy, stroke);
+                } else if (type == IC_CH_UP || type == IC_CH_DOWN) {
+                    // Identical filled chevron silhouette to MagicWheelView
+                    float cr = r * 0.82f;
+                    Path p = new Path();
+                    if (type == IC_CH_UP) {
+                        p.moveTo(cx, cy - cr);
+                        p.lineTo(cx + cr, cy + cr * 0.65f);
+                        p.lineTo(cx - cr, cy + cr * 0.65f);
+                    } else {
+                        p.moveTo(cx, cy + cr);
+                        p.lineTo(cx + cr, cy - cr * 0.65f);
+                        p.lineTo(cx - cr, cy - cr * 0.65f);
+                    }
+                    p.close();
+                    c.drawPath(p, fill);
+                } else if (type == IC_HOME) {
+                    float hr = r * 0.95f;
+                    Path p = new Path();
+                    p.moveTo(cx, cy - hr * 0.95f);
+                    p.lineTo(cx + hr, cy - hr * 0.12f);
+                    p.moveTo(cx, cy - hr * 0.95f);
+                    p.lineTo(cx - hr, cy - hr * 0.12f);
+                    p.moveTo(cx - hr * 0.72f, cy - hr * 0.28f);
+                    p.lineTo(cx - hr * 0.72f, cy + hr * 0.88f);
+                    p.lineTo(cx + hr * 0.72f, cy + hr * 0.88f);
+                    p.lineTo(cx + hr * 0.72f, cy - hr * 0.28f);
+                    c.drawPath(p, stroke);
+                    c.drawLine(cx, cy + hr * 0.28f, cx, cy + hr * 0.88f, stroke);
+                } else if (type == IC_BACK) {
+                    float br = r * 0.9f;
+                    Path p = new Path();
+                    p.moveTo(cx - br * 0.85f, cy - br * 0.3f);
+                    p.lineTo(cx + br * 0.25f, cy - br * 0.3f);
+                    c.drawPath(p, stroke);
+                    RectF arc = new RectF(cx - br * 0.2f, cy - br * 0.3f, cx + br * 0.85f, cy + br * 0.8f);
+                    c.drawArc(arc, -90f, 180f, false, stroke);
+                    c.drawLine(cx - br * 0.4f, cy + br * 0.8f, cx + br * 0.32f, cy + br * 0.8f, stroke);
+                    Path tip = new Path();
+                    tip.moveTo(cx - br * 0.95f, cy - br * 0.3f);
+                    tip.lineTo(cx - br * 0.42f, cy - br * 0.78f);
+                    tip.moveTo(cx - br * 0.95f, cy - br * 0.3f);
+                    tip.lineTo(cx - br * 0.42f, cy + br * 0.18f);
+                    c.drawPath(tip, stroke);
+                } else if (type == IC_MENU) {
+                    float lw = r * 0.9f;
+                    float dy = r * 0.58f;
+                    c.drawLine(cx - lw, cy - dy, cx + lw, cy - dy, stroke);
+                    c.drawLine(cx - lw, cy, cx + lw, cy, stroke);
+                    c.drawLine(cx - lw, cy + dy, cx + lw, cy + dy, stroke);
+                } else if (type == IC_EXIT) {
+                    float er = r * 0.9f;
+                    Path frame = new Path();
+                    frame.moveTo(cx + er * 0.1f, cy - er * 0.85f);
+                    frame.lineTo(cx - er * 0.82f, cy - er * 0.85f);
+                    frame.lineTo(cx - er * 0.82f, cy + er * 0.85f);
+                    frame.lineTo(cx + er * 0.1f, cy + er * 0.85f);
+                    c.drawPath(frame, stroke);
+                    c.drawLine(cx - er * 0.18f, cy, cx + er * 0.92f, cy, stroke);
+                    Path arr = new Path();
+                    arr.moveTo(cx + er * 0.48f, cy - er * 0.44f);
+                    arr.lineTo(cx + er * 0.95f, cy);
+                    arr.lineTo(cx + er * 0.48f, cy + er * 0.44f);
+                    c.drawPath(arr, stroke);
                 }
             }
 
@@ -1394,7 +1882,8 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setGravity(Gravity.CENTER);
-        t.setOnClickListener(v -> { haptic(v); click.onClick(v); });
+        t.setOnClickListener(click);
+        attachPressHaptic(t);
         styleModeTab(t, active);
         return t;
     }
@@ -1456,8 +1945,19 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         return lp;
     }
 
+    private void attachPressHaptic(View v) {
+        v.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) haptic(view);
+            return false;
+        });
+    }
+
     private void haptic(View v) {
         v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+    }
+
+    private void hapticTick(View v) {
+        v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
     }
 
     private int dp(int v) {

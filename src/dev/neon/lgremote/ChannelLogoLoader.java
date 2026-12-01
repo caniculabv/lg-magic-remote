@@ -3,10 +3,16 @@ package dev.neon.lgremote;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.util.LruCache;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.TextView;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.ByteArrayOutputStream;
@@ -26,6 +32,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -40,13 +47,14 @@ public final class ChannelLogoLoader {
     private static final String CHANNELS_CSV = "https://raw.githubusercontent.com/iptv-org/database/master/data/channels.csv";
     private static final long INDEX_TTL_MS = 14L * 24 * 60 * 60 * 1000;
     private static final Map<String, String> DIRECT_FALLBACKS = new HashMap<>();
+    private static final Map<Bitmap, Bitmap> DARK_ADAPTED_CACHE = new WeakHashMap<>();
 
     static {
-        DIRECT_FALLBACKS.put("balcanmusictv", "https://yt3.googleusercontent.com/y_gJ7eazr8ckHb_pHsLGsQXOAfByuvyE4zorJ_lP-UHZJ89C3zuRbmP25gBwXrWfqCXzbhoIJA=s240-c-k-c0x00ffffff-no-rj");
-        DIRECT_FALLBACKS.put("balcanmusic", "https://yt3.googleusercontent.com/y_gJ7eazr8ckHb_pHsLGsQXOAfByuvyE4zorJ_lP-UHZJ89C3zuRbmP25gBwXrWfqCXzbhoIJA=s240-c-k-c0x00ffffff-no-rj");
+        DIRECT_FALLBACKS.put("balcanmusictv", "https://yt3.googleusercontent.com/y_gJ7eazr8ckHb_pHsLGsQXOAfByuvyE4zorJ_lP-UHZJ89C3zuRbmP25gBwXrWfqCXzbhoIJA=s800-c-k-c0x00ffffff-no-rj");
+        DIRECT_FALLBACKS.put("balcanmusic", "https://yt3.googleusercontent.com/y_gJ7eazr8ckHb_pHsLGsQXOAfByuvyE4zorJ_lP-UHZJ89C3zuRbmP25gBwXrWfqCXzbhoIJA=s800-c-k-c0x00ffffff-no-rj");
         DIRECT_FALLBACKS.put("fishingandhunting", "https://static.cinemagia.ro/img/tv_station/the-fishing-and-hunting-channel.jpg");
         DIRECT_FALLBACKS.put("thefishinghuntingchannel", "https://static.cinemagia.ro/img/tv_station/the-fishing-and-hunting-channel.jpg");
-        DIRECT_FALLBACKS.put("rtt", "https://yt3.googleusercontent.com/ytc/AIdro_kHiv1cDm4XYtgrHlQb2cq3Yx21W--Z5RcPR5EzqI7w_w=s240-c-k-c0x00ffffff-no-rj");
+        DIRECT_FALLBACKS.put("rtt", "https://yt3.googleusercontent.com/ytc/AIdro_kHiv1cDm4XYtgrHlQb2cq3Yx21W--Z5RcPR5EzqI7w_w=s800-c-k-c0x00ffffff-no-rj");
     }
 
     private final File cacheDir;
@@ -54,16 +62,29 @@ public final class ChannelLogoLoader {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService exec = Executors.newFixedThreadPool(4);
     private final Object indexLock = new Object();
-    private final LruCache<String, Bitmap> memCache = new LruCache<>(160);
+    private final LruCache<String, Bitmap> memCache = new LruCache<String, Bitmap>(32 * 1024) {
+        @Override
+        protected int sizeOf(String key, Bitmap value) {
+            return Math.max(1, value.getAllocationByteCount() / 1024);
+        }
+    };
     private final Map<String, List<Listener>> inFlight = new HashMap<>();
     private final Set<String> missingKeys = new HashSet<>();
     private final Map<String, String> xmltvIcons = new HashMap<>();
     private Map<String, String> memoryIndex;
 
     public ChannelLogoLoader(Context ctx) {
-        this.cacheDir = new File(ctx.getFilesDir(), "ch_logos");
+        this.cacheDir = new File(ctx.getFilesDir(), "ch_logos_hd");
         if (!cacheDir.exists()) cacheDir.mkdirs();
-        this.indexFile = new File(ctx.getFilesDir(), "logo_index_v2.tsv");
+        this.indexFile = new File(ctx.getFilesDir(), "logo_index_v3.tsv");
+        File legacyDir = new File(ctx.getFilesDir(), "ch_logos");
+        File legacyIdx = new File(ctx.getFilesDir(), "logo_index_v2.tsv");
+        if (legacyDir.exists() || legacyIdx.exists()) {
+            exec.execute(() -> {
+                deleteDir(legacyDir);
+                if (legacyIdx.exists()) legacyIdx.delete();
+            });
+        }
     }
 
     public void registerXmltvIcons(Map<String, String> icons) {
@@ -85,21 +106,29 @@ public final class ChannelLogoLoader {
         if (!f.exists()) f = new File(cacheDir, "_last.png");
         if (!f.exists()) return null;
         try {
-            return BitmapFactory.decodeFile(f.getAbsolutePath());
+            return trimMargins(BitmapFactory.decodeFile(f.getAbsolutePath()));
         } catch (Exception e) {
             return null;
         }
     }
 
     public Bitmap loadCachedExact(String channelName) {
-        String key = normalize(stripSuffix(channelName));
+        return loadCachedKey(normalize(stripSuffix(channelName)));
+    }
+
+    public Bitmap loadCachedAppIcon(String appId) {
+        String norm = normalize(appId);
+        return norm.isEmpty() ? null : loadCachedKey("_app_" + norm);
+    }
+
+    private Bitmap loadCachedKey(String key) {
         if (key.isEmpty()) return null;
         Bitmap mem = memCache.get(key);
         if (mem != null) return mem;
         File f = new File(cacheDir, key + ".png");
         if (!f.exists()) return null;
         try {
-            Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
+            Bitmap bmp = trimMargins(BitmapFactory.decodeFile(f.getAbsolutePath()));
             if (bmp != null) memCache.put(key, bmp);
             return bmp;
         } catch (Exception e) {
@@ -111,6 +140,68 @@ public final class ChannelLogoLoader {
         String key = normalize(stripSuffix(channelName));
         synchronized (inFlight) {
             return missingKeys.contains(key);
+        }
+    }
+
+    public void loadAppIcon(String appId, String tvIconUrl, Listener listener) {
+        final String norm = normalize(appId);
+        if (norm.isEmpty() || tvIconUrl == null || !tvIconUrl.startsWith("http")) return;
+        final String key = "_app_" + norm;
+
+        Bitmap cached = loadCachedKey(key);
+        if (cached != null) {
+            mainHandler.post(() -> listener.onLogoLoaded(key, cached));
+            return;
+        }
+
+        if (!enqueueInFlight(key, listener)) return;
+        exec.execute(() -> {
+            Bitmap result = null;
+            try {
+                Bitmap again = loadCachedKey(key);
+                if (again != null) {
+                    result = again;
+                } else {
+                    Bitmap raw = downloadBitmap(tvIconUrl);
+                    if (raw != null) {
+                        Bitmap scaled = scaleBitmap(trimMargins(raw), 512);
+                        memCache.put(key, scaled);
+                        savePng(new File(cacheDir, key + ".png"), scaled);
+                        result = scaled;
+                    }
+                }
+            } finally {
+                finishInFlight(key, result);
+            }
+        });
+    }
+
+    private boolean enqueueInFlight(String key, Listener listener) {
+        synchronized (inFlight) {
+            if (missingKeys.contains(key)) return false;
+            List<Listener> waiting = inFlight.get(key);
+            if (waiting == null) {
+                waiting = new ArrayList<>();
+                inFlight.put(key, waiting);
+                waiting.add(listener);
+                return true;
+            }
+            waiting.add(listener);
+            return false;
+        }
+    }
+
+    private void finishInFlight(String key, Bitmap result) {
+        final List<Listener> listeners;
+        synchronized (inFlight) {
+            listeners = inFlight.remove(key);
+            if (result == null) missingKeys.add(key);
+        }
+        if (result != null && listeners != null && !listeners.isEmpty()) {
+            final Bitmap finalBmp = result;
+            mainHandler.post(() -> {
+                for (Listener l : listeners) l.onLogoLoaded(key, finalBmp);
+            });
         }
     }
 
@@ -145,20 +236,29 @@ public final class ChannelLogoLoader {
                 if (again != null) {
                     result = again;
                 } else {
-                    Bitmap bmp = null;
-                    if (tvImgUrl != null && tvImgUrl.startsWith("http")) {
-                        bmp = downloadBitmap(tvImgUrl);
+                    List<String> urls = lookupUrls(channelName);
+                    if (tvImgUrl != null && tvImgUrl.startsWith("http") && !urls.contains(tvImgUrl)) {
+                        urls.add(tvImgUrl);
                     }
-                    if (bmp == null) {
-                        for (String url : lookupUrls(channelName)) {
-                            if (url == null || url.isEmpty()) continue;
-                            Log.d(TAG, "Fetching logo for '" + channelName + "': " + url);
-                            bmp = downloadBitmap(url);
-                            if (bmp != null) break;
+                    Bitmap best = null;
+                    long bestArea = 0;
+                    int attempts = 0;
+                    for (String url : urls) {
+                        if (url == null || url.isEmpty()) continue;
+                        Log.d(TAG, "Fetching logo for '" + channelName + "': " + url);
+                        Bitmap raw = downloadBitmap(url);
+                        if (raw == null) continue;
+                        Bitmap trimmed = trimMargins(raw);
+                        long area = (long) trimmed.getWidth() * trimmed.getHeight();
+                        if (best == null || area > bestArea) {
+                            best = trimmed;
+                            bestArea = area;
                         }
+                        if (Math.max(trimmed.getWidth(), trimmed.getHeight()) >= 260) break;
+                        if (++attempts >= 3) break;
                     }
-                    if (bmp != null) {
-                        Bitmap scaled = scaleBitmap(bmp, 192);
+                    if (best != null) {
+                        Bitmap scaled = scaleBitmap(best, 512);
                         memCache.put(key, scaled);
                         savePng(new File(cacheDir, key + ".png"), scaled);
                         saveLastCopy(scaled);
@@ -257,7 +357,7 @@ public final class ChannelLogoLoader {
                             String png = toWikimediaThumb(url);
                             if (png == null) continue;
                             url = png;
-                            score = 1;
+                            score = 4;
                         }
                         if (score <= 0) continue;
                         Integer prev = idToScore.get(chId);
@@ -349,7 +449,7 @@ public final class ChannelLogoLoader {
         int slash = rest.lastIndexOf('/');
         if (slash < 0) return null;
         String file = rest.substring(slash + 1);
-        return url.substring(0, idx) + "/wikipedia/commons/thumb/" + rest + "/330px-" + file + ".png";
+        return url.substring(0, idx) + "/wikipedia/commons/thumb/" + rest + "/800px-" + file + ".png";
     }
 
     private Map<String, String> readIndexFile() {
@@ -404,6 +504,309 @@ public final class ChannelLogoLoader {
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    private static Bitmap trimMargins(Bitmap src) {
+        if (src == null) return null;
+        int w = src.getWidth(), h = src.getHeight();
+        if (w < 4 || h < 4) return src;
+        int[] px = new int[w * h];
+        src.getPixels(px, 0, w, 0, 0, w, h);
+
+        boolean trimWhite = isPureWhite(px[0]) && isPureWhite(px[w - 1])
+                && isPureWhite(px[(h - 1) * w]) && isPureWhite(px[h * w - 1]);
+
+        int top = 0, bottom = h - 1, left = 0, right = w - 1;
+        while (top <= bottom && rowIsMargin(px, w, top, left, right, trimWhite)) top++;
+        while (bottom >= top && rowIsMargin(px, w, bottom, left, right, trimWhite)) bottom--;
+        while (left <= right && colIsMargin(px, w, left, top, bottom, trimWhite)) left++;
+        while (right >= left && colIsMargin(px, w, right, top, bottom, trimWhite)) right--;
+
+        int cw = right - left + 1;
+        int ch = bottom - top + 1;
+        if (cw < 4 || ch < 4 || (cw == w && ch == h)) return src;
+        return Bitmap.createBitmap(src, left, top, cw, ch);
+    }
+
+    private static boolean rowIsMargin(int[] px, int stride, int y, int left, int right, boolean trimWhite) {
+        int off = y * stride;
+        for (int x = left; x <= right; x++) {
+            if (!isMarginPixel(px[off + x], trimWhite)) return false;
+        }
+        return true;
+    }
+
+    private static boolean colIsMargin(int[] px, int stride, int x, int top, int bottom, boolean trimWhite) {
+        for (int y = top; y <= bottom; y++) {
+            if (!isMarginPixel(px[y * stride + x], trimWhite)) return false;
+        }
+        return true;
+    }
+
+    private static boolean isMarginPixel(int p, boolean trimWhite) {
+        int a = (p >>> 24) & 0xFF;
+        if (a <= 24) return true;
+        return trimWhite && a >= 235
+                && ((p >> 16) & 0xFF) >= 242
+                && ((p >> 8) & 0xFF) >= 242
+                && (p & 0xFF) >= 242;
+    }
+
+    private static boolean isPureWhite(int p) {
+        int a = (p >>> 24) & 0xFF;
+        return a >= 235 && ((p >> 16) & 0xFF) >= 242 && ((p >> 8) & 0xFF) >= 242 && (p & 0xFF) >= 242;
+    }
+
+    /**
+     * Binds a broadcast logo into its rounded pill container with edge-matched fill or clean
+     * transparent framing so white margins are eliminated while preserving legibility.
+     */
+    public static void bindLogo(FrameLayout box, GradientDrawable bg, ImageView img, TextView fallback,
+                                Bitmap bmp, int radiusDp, boolean isLight) {
+        bindLogo(box, bg, img, fallback, bmp, radiusDp, isLight, Color.TRANSPARENT, 0, 0);
+    }
+
+    /**
+     * Binds a broadcast or app logo into its rounded container with edge-matched fill or clean
+     * fallback surface framing so white margins are eliminated while preserving legibility.
+     */
+    public static void bindLogo(FrameLayout box, GradientDrawable bg, ImageView img, TextView fallback,
+                                Bitmap bmp, int radiusDp, boolean isLight,
+                                int neutralBg, int neutralStroke, int neutralPadDp) {
+        float density = box.getResources().getDisplayMetrics().density;
+        box.setClipToOutline(true);
+        bg.setCornerRadius(radiusDp * density);
+
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        int inset = Math.max(0, Math.min(2, Math.min(w, h) / 10));
+        int[] xs = {inset, w / 2, w - 1 - inset, inset, w - 1 - inset, inset, w / 2, w - 1 - inset};
+        int[] ys = {inset, inset, inset, h / 2, h / 2, h - 1 - inset, h - 1 - inset, h - 1 - inset};
+
+        // Check full 8-point perimeter OR 4 edge midpoints (indices 1,3,4,6 for rounded-corner app icons)
+        int ref = 0;
+        boolean hasRef = false;
+        int matches = 0;
+        int midRef = 0;
+        boolean hasMidRef = false;
+        int midMatches = 0;
+        for (int i = 0; i < xs.length; i++) {
+            int p = bmp.getPixel(xs[i], ys[i]);
+            if (((p >>> 24) & 0xFF) < 225) continue;
+            if (!hasRef) {
+                ref = p;
+                hasRef = true;
+                matches = 1;
+            } else if (colorDist(p, ref) <= 36) {
+                matches++;
+            }
+            if (i == 1 || i == 3 || i == 4 || i == 6) {
+                if (!hasMidRef) {
+                    midRef = p;
+                    hasMidRef = true;
+                    midMatches = 1;
+                } else if (colorDist(p, midRef) <= 36) {
+                    midMatches++;
+                }
+            }
+        }
+
+        if ((hasRef && matches >= 6) || (hasMidRef && midMatches >= 3)) {
+            int fillCol = (hasRef && matches >= 6) ? ref : midRef;
+            boolean whiteFill = Color.red(fillCol) >= 232 && Color.green(fillCol) >= 232 && Color.blue(fillCol) >= 232;
+            if (whiteFill && !isLight) {
+                bmp = stripOuterWhiteForDark(bmp);
+                int pad = Math.round(neutralPadDp * density);
+                box.setPadding(pad, pad, pad, pad);
+                bg.setColor(neutralBg != Color.TRANSPARENT ? neutralBg : Color.TRANSPARENT);
+                bg.setStroke(neutralStroke != 0 ? Math.round(density) : 0, neutralStroke);
+                img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            } else {
+                box.setPadding(0, 0, 0, 0);
+                bg.setColor(0xFF000000 | (fillCol & 0x00FFFFFF));
+                bg.setStroke(whiteFill && neutralStroke != 0 ? Math.round(density) : 0,
+                        whiteFill ? neutralStroke : 0);
+                img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            }
+        } else {
+            float lumSum = 0f;
+            int visCount = 0;
+            for (int gy = 1; gy <= 5; gy++) {
+                int py = (h * gy) / 6;
+                for (int gx = 1; gx <= 5; gx++) {
+                    int p = bmp.getPixel((w * gx) / 6, py);
+                    if (((p >>> 24) & 0xFF) >= 128) {
+                        int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                        lumSum += (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f;
+                        visCount++;
+                    }
+                }
+            }
+            float avgLum = visCount > 0 ? (lumSum / visCount) : 0.4f;
+            if (neutralBg != Color.TRANSPARENT) {
+                int pad = Math.round(neutralPadDp * density);
+                box.setPadding(pad, pad, pad, pad);
+                bg.setColor(neutralBg);
+                bg.setStroke(neutralStroke != 0 ? Math.round(density) : 0, neutralStroke);
+                boolean darkBg = ((0.2126f * Color.red(neutralBg) + 0.7152f * Color.green(neutralBg) + 0.0722f * Color.blue(neutralBg)) / 255f) < 0.45f;
+                if (darkBg) {
+                    if (hasOuterWhite(bmp)) bmp = stripOuterWhiteForDark(bmp);
+                    if (avgLum < 0.55f) bmp = adaptForDarkSurface(bmp);
+                }
+            } else if (isLight && avgLum >= 0.78f) {
+                // White transparent logo on light card needs a dark slate backing to stay visible
+                int pad = Math.round(2f * density);
+                box.setPadding(pad, pad, pad, pad);
+                bg.setColor(0xFF1E293B);
+                bg.setStroke(0, 0);
+            } else {
+                box.setPadding(0, 0, 0, 0);
+                bg.setColor(Color.TRANSPARENT);
+                bg.setStroke(0, 0);
+                if (!isLight && avgLum < 0.55f) {
+                    bmp = adaptForDarkSurface(bmp);
+                }
+            }
+            img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        }
+
+        img.setImageBitmap(bmp);
+        img.setVisibility(View.VISIBLE);
+        if (fallback != null) fallback.setVisibility(View.GONE);
+    }
+
+    /** Lifts dark/black ink in transparent logos to crisp light tones for Dark Mode cards without a backing box. */
+    private static Bitmap adaptForDarkSurface(Bitmap src) {
+        Bitmap cached = DARK_ADAPTED_CACHE.get(src);
+        if (cached != null && !cached.isRecycled()) return cached;
+
+        int w = src.getWidth(), h = src.getHeight();
+        int[] px = new int[w * h];
+        src.getPixels(px, 0, w, 0, 0, w, h);
+        for (int i = 0; i < px.length; i++) {
+            int p = px[i];
+            int a = (p >>> 24) & 0xFF;
+            if (a <= 12) continue;
+            int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+            float lum = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f;
+            if (lum < 0.45f) {
+                int maxC = Math.max(r, Math.max(g, b));
+                int minC = Math.min(r, Math.min(g, b));
+                if (maxC - minC < 42) {
+                    px[i] = (a << 24) | 0x00F6F8FC;
+                } else {
+                    int boost = Math.round((0.52f - lum) * 210f);
+                    int nr = Math.min(255, r + boost);
+                    int ng = Math.min(255, g + boost);
+                    int nb = Math.min(255, b + boost);
+                    px[i] = (a << 24) | (nr << 16) | (ng << 8) | nb;
+                }
+            }
+        }
+        Bitmap out = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
+        DARK_ADAPTED_CACHE.put(src, out);
+        return out;
+    }
+
+    /** Flood-clears connected outer near-white card backgrounds so round/emblem icons sit cleanly on Dark Mode pills. */
+    private static Bitmap stripOuterWhiteForDark(Bitmap src) {
+        Bitmap cached = DARK_ADAPTED_CACHE.get(src);
+        if (cached != null && !cached.isRecycled()) return cached;
+
+        int w = src.getWidth(), h = src.getHeight();
+        int[] px = new int[w * h];
+        src.getPixels(px, 0, w, 0, 0, w, h);
+        boolean[] vis = new boolean[w * h];
+        int[] queue = new int[w * h];
+        int head = 0, tail = 0;
+
+        for (int x = 0; x < w; x++) {
+            int top = x, bot = (h - 1) * w + x;
+            if (isWhiteOrClear(px[top])) { vis[top] = true; queue[tail++] = top; }
+            if (!vis[bot] && isWhiteOrClear(px[bot])) { vis[bot] = true; queue[tail++] = bot; }
+        }
+        for (int y = 1; y < h - 1; y++) {
+            int left = y * w, right = y * w + (w - 1);
+            if (!vis[left] && isWhiteOrClear(px[left])) { vis[left] = true; queue[tail++] = left; }
+            if (!vis[right] && isWhiteOrClear(px[right])) { vis[right] = true; queue[tail++] = right; }
+        }
+
+        while (head < tail) {
+            int idx = queue[head++];
+            px[idx] = 0;
+            int x = idx % w, y = idx / w;
+            int[] nbrs = {
+                    x > 0 ? idx - 1 : -1,
+                    x + 1 < w ? idx + 1 : -1,
+                    y > 0 ? idx - w : -1,
+                    y + 1 < h ? idx + w : -1
+            };
+            for (int n : nbrs) {
+                if (n >= 0 && !vis[n] && isWhiteOrClear(px[n])) {
+                    vis[n] = true;
+                    queue[tail++] = n;
+                }
+            }
+        }
+        Bitmap out = trimMargins(Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888));
+        DARK_ADAPTED_CACHE.put(src, out);
+        return out;
+    }
+
+    private static boolean hasOuterWhite(Bitmap bmp) {
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        int[] pts = {
+                bmp.getPixel(0, 0), bmp.getPixel(w / 2, 0), bmp.getPixel(w - 1, 0),
+                bmp.getPixel(0, h / 2), bmp.getPixel(w - 1, h / 2),
+                bmp.getPixel(0, h - 1), bmp.getPixel(w / 2, h - 1), bmp.getPixel(w - 1, h - 1)
+        };
+        int count = 0;
+        for (int p : pts) {
+            if (((p >>> 24) & 0xFF) >= 225 && isWhiteOrClear(p)) count++;
+        }
+        return count >= 2;
+    }
+
+    private static boolean isWhiteOrClear(int p) {
+        int a = (p >>> 24) & 0xFF;
+        if (a <= 28) return true;
+        int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+        int minC = Math.min(r, Math.min(g, b));
+        int maxC = Math.max(r, Math.max(g, b));
+        return minC >= 224 && (maxC - minC) <= 24;
+    }
+
+    /** Shows initials cleanly edge-to-edge inside the logo pill when no image is loaded. */
+    public static void showLogoFallback(FrameLayout box, GradientDrawable bg, ImageView img, TextView fallback,
+                                        String text, int color, int radiusDp) {
+        float density = box.getResources().getDisplayMetrics().density;
+        box.setClipToOutline(true);
+        box.setPadding(0, 0, 0, 0);
+        bg.setCornerRadius(radiusDp * density);
+        bg.setColor(color);
+        bg.setStroke(0, 0);
+        img.setImageDrawable(null);
+        img.setVisibility(View.GONE);
+        if (fallback != null) {
+            fallback.setBackground(null);
+            fallback.setText(text);
+            fallback.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private static int colorDist(int a, int b) {
+        int dr = Math.abs(((a >> 16) & 0xFF) - ((b >> 16) & 0xFF));
+        int dg = Math.abs(((a >> 8) & 0xFF) - ((b >> 8) & 0xFF));
+        int db = Math.abs((a & 0xFF) - (b & 0xFF));
+        return Math.max(dr, Math.max(dg, db));
+    }
+
+    private static void deleteDir(File f) {
+        if (f == null || !f.exists()) return;
+        File[] children = f.listFiles();
+        if (children != null) {
+            for (File c : children) deleteDir(c);
+        }
+        f.delete();
     }
 
     private static Bitmap scaleBitmap(Bitmap src, int maxDim) {

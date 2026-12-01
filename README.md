@@ -1,6 +1,6 @@
 # LG Magic (LG webOS Remote)
 
-Zero-bloat (~73 KB) native Android remote & 12-hour Electronic Program Guide (EPG) for LG webOS TVs built with pure Android platform APIs—no Gradle, Kotlin, AndroidX, or external dependencies.
+Zero-bloat (~81 KB) native Android remote & 12-hour Electronic Program Guide (EPG) for LG webOS TVs built with pure Android platform APIs—no Gradle, Kotlin, AndroidX, or external dependencies.
 
 ## Features
 - **Instant Wi-Fi Control**: Pure-Java RFC 6455 WebSocket client (`ws://:3000` with automatic `wss://:3001` TLS fallback) and Magic Pointer socket support.
@@ -13,13 +13,35 @@ Zero-bloat (~73 KB) native Android remote & 12-hour Electronic Program Guide (EP
 - **Broadcast Channel Logos & Aliases**:
   - Multi-source logo pipeline (`ChannelLogoLoader` + XMLTV icons + `iptv-org/database`) with a 160-entry `LruCache`, 4-thread parallel downloader, shared in-flight callbacks, and normalized cable alias resolution (`ChannelAliases`).
 - **Dedicated Channel & Running Show Banner**:
-  - Reads active channel and live program info, scrolls long titles cleanly without layout shift, and preserves the last watched channel when offline (`LAST` mode).
+  - Compact `64dp` banner showing active channel, show schedule, and status pill with the channel number centered beneath (`LIVE` / `LAST` / `SWITCH`), using marginless edge-to-edge or Dark-Mode-ink-adapted HD channel logos.
   - Tapping the channel banner while an app or HDMI input is running displays a `SWITCH` cue and tunes the TV straight back to that Live TV channel.
-- **Magic Wheel & Touchpad**: Switchable between a 4-way metallic ring with a ribbed scroll wheel (`OK` / scroll) and a Magic Pointer touchpad (move, tap click, two-finger scroll).
+- **Magic Wheel, Corner Navigation & 3×4 Numeric Pad**:
+  - Slim brushed `VOL` (`+ / −`) and `CH` (`▲ / ▼`) rockers flank a frosted capsule `3×4` numeric keypad (`1–9` and **`LIST` | `0` | `MUTE`**) directly above the Magic Wheel / Touchpad card.
+  - Switchable between a 4-way metallic ring with a slim crimson ribbed scroll wheel (`OK` / scroll) + corner **`HOME`**, **`MENU`**, **`BACK`**, **`EXIT`** tiles and a Magic Pointer touchpad, with the **`D-PAD | TOUCHPAD`** pill positioned cleanly below the wheel card.
+- **Unified Vector Quick Apps & Source Pills**:
+  - Crisp native-DPI vector brand logos (`Jellyfin`, `HBO Max`, `YouTube`, `Web Browser`) and HDMI source pills integrated into the same frosted surface language in both Light and Dark themes.
+- **Persistent Lockscreen & Out-of-Focus Keepalive**:
+  - Holds the TV SSAP and pointer WebSockets open when switching apps or locking the phone via a lightweight `remoteMessaging` foreground service (`TvKeepAliveService`), `WifiLock`, and 20s WebSocket `PING` keepalives, with automatic recovery on unlock unless explicitly powered off.
+- **Full Press & Wheel Scroll Haptics**:
+  - Immediate `ACTION_DOWN` tactile press feedback across all remote/dialog/EPG buttons plus `CLOCK_TICK` detents on red scroll-wheel and two-finger touchpad scrolling.
 - **Wake-on-LAN & Wake-Into-App**:
   - Color-coded Power button: **Blue** (TV off), **Green** (waking/connecting), **Red** (connected).
   - Tapping any app, HDMI input, or EPG channel while the TV is off wakes the TV via WoL and launches/tunes directly once connected.
-- **Adaptive Dark/Light Theme, Adaptive Icon & Low Battery Footprint**: Follows system Day/Night mode (`minSdk 26`, `targetSdk 35` edge-to-edge), switches the launcher icon between dark (`#0E1014`) and light (`#F1F5F9`) palettes with `<monochrome>` support for Android Material You / Samsung Color Palette app icon theming, closes WebSockets on `onStop()`, and auto-connects only on cold start (`singleTask`).
+- **Adaptive Dark/Light Theme & Icon**: Follows system Day/Night mode (`minSdk 26`, `targetSdk 35` edge-to-edge) and switches the launcher icon between dark (`#0E1014`) and light (`#F1F5F9`) palettes with `<monochrome>` support for Android Material You / Samsung Color Palette app icon theming.
+
+## What's Fixed & Newly Implemented (v2.2)
+
+### Layout & Visual Polish
+- **Active Channel Card (`MainActivity`)**: Removed the unused media transport bar, refined the banner height to `64dp` while keeping content size intact, centered the channel number cleanly beneath `LIVE`/`LAST`/`SWITCH`, and eliminated white box margins around logos.
+- **Reorganized Control Deck (`MainActivity`)**: Narrowed `VOL` and `CH` brushed rockers, moved `HOME` (top-left), `MENU` (top-right), `BACK` (lower-left), and `EXIT` (lower-right) into the four corners of the D-Pad housing, added a `3×4` stadium-pill numeric pad (`1–9` and `LIST` | `0` | `MUTE`), tuned the red scroll wheel proportions (`0.155f × 0.36f`), and placed the `D-PAD | TOUCHPAD` toggle pill below the wheel card.
+- **Unified Quick Apps & Source Pills (`MainActivity`)**: Replaced colorful/low-res app gradients and icons with native-DPI vector brand marks (`Jellyfin`, `HBO Max`, `YouTube`, `Web Browser`) and paired HDMI/USB source buttons (`HDMI 1`, `Samsung`, `HDMI 3`) with matching vector connector icons on frosted Light/Dark surfaces.
+
+### Logos, Haptics, Audio & Connection Fixes
+- **High-Res Full-Bleed Logos (`ChannelLogoLoader`, `EpgViewController`, `MainActivity`)**: Trimmed transparent/white borders before caching up to `512px` (`800px` Wikimedia SVG thumbs, higher-resolution candidate selection, `32 MB` byte-budgeted `LruCache`), added edge-color pill matching, and lifted dark monochrome/navy wordmark inks for Dark Mode without white backing boxes.
+- **Press & Wheel Scroll Haptics (`MainActivity`, `EpgViewController`)**: Added immediate `ACTION_DOWN` haptic feedback across all buttons and dialog controls plus `CLOCK_TICK` detents on red scroll-wheel dragging and two-finger touchpad scrolling.
+- **Persistent Connection Out of Focus & Screen-Off (`TvKeepAliveService`, `WsClient`, `WebOsClient`, `MainActivity`)**: Removed disconnect on `onStop()`, added `TvKeepAliveService` (`FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING` + `WifiLock`), added 20s WebSocket `PING` keepalives and `setKeepAlive(true)`, and added automatic reconnect in `onStart()` unless explicitly powered off.
+- **External ARC Volume Accuracy (`WebOsClient`)**: Subscribed to both `audio/getVolume` and `audio/getStatus`, added `450ms` post-command sync polling, and suppressed misleading stale shadow numbers (`VOL <n>` → `MUTE`/`MUTED`) when `supportvolume` is `false` under HDMI-ARC (`mastervolume_ext_speaker_arc`).
+- **Concurrency & Stability Fixes**: Secured shared `WebOsClient` maps with `ConcurrentHashMap`, validated malformed URIs/hosts and shutdown executors in `WsClient`, self-healed corrupt `.xml.gz` caches in `XmltvGuideLoader`, resolved dotted offline XMLTV channel IDs cleanly on tune, skipped redundant EPG program fetches, fixed multi-touch pointer-up coordinate tracking, and preserved EPG/Touchpad/Keyboard/connection state across Day/Night theme recreations.
 
 ## What's Fixed & Newly Implemented (v2.1)
 
@@ -39,8 +61,9 @@ Zero-bloat (~73 KB) native Android remote & 12-hour Electronic Program Guide (EP
 - **Alias Normalization & 4-Thread Logo Loader (`ChannelAliases`, `ChannelLogoLoader`)**: Shared multi-pass suffix stripping, curated cable aliases, 160-item `LruCache`, and 4-worker parallel bitmap loading.
 
 ## Project Structure
-- `AndroidManifest.xml` — App metadata (`v2.1`), permissions, and `singleTask` launcher activity (`dev.neon.lgremote`)
-- `src/dev/neon/lgremote/MainActivity.java` — Adaptive Dark/Light UI, Remote/EPG view stack, `MagicWheelView`, Touchpad, and lifecycle management
+- `AndroidManifest.xml` — App metadata (`v2.2`), foreground-service permissions, and `singleTask` launcher activity (`dev.neon.lgremote`)
+- `src/dev/neon/lgremote/MainActivity.java` — Adaptive Dark/Light UI, Remote/EPG view stack, `3×4` keypad, `MagicWheelView`, Touchpad, and lifecycle management
+- `src/dev/neon/lgremote/TvKeepAliveService.java` — `remoteMessaging` foreground service & `WifiLock` keeping TV sockets alive across screen locks
 - `src/dev/neon/lgremote/EpgViewController.java` — Searchable channel guide, HD filter, live 60s ticker, and 12-hour schedule drawer
 - `src/dev/neon/lgremote/XmltvGuideLoader.java` — Streaming `.xml.gz` XMLTV parser, 12-hour windowing, icon extraction, and offline guide cache
 - `src/dev/neon/lgremote/ChannelLogoLoader.java` — Real channel logo lookup, `LruCache`, 4-thread downloader, and disk PNG cache

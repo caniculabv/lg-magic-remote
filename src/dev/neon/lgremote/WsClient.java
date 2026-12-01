@@ -13,9 +13,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
@@ -34,7 +35,7 @@ public final class WsClient {
     private final URI uri;
     private final Listener listener;
     private final Object writeLock = new Object();
-    private final ExecutorService writer = Executors.newSingleThreadExecutor();
+    private final ScheduledExecutorService writer = Executors.newSingleThreadScheduledExecutor();
     private Socket socket;
     private OutputStream out;
     private volatile boolean open;
@@ -71,6 +72,7 @@ public final class WsClient {
             Socket raw = new Socket();
             raw.connect(new InetSocketAddress(host, port), timeoutMs);
             raw.setTcpNoDelay(true);
+            raw.setKeepAlive(true);
             raw.setSoTimeout(0);
 
             if (tls) {
@@ -116,6 +118,11 @@ public final class WsClient {
 
             open = true;
             Log.d(TAG, "WS open: " + uri);
+            try {
+                writer.scheduleWithFixedDelay(() -> {
+                    if (open && !closedByClient) sendFrameAsync(0x9, new byte[0]);
+                }, 20, 20, TimeUnit.SECONDS);
+            } catch (RejectedExecutionException ignored) {}
             listener.onOpen();
 
             ByteArrayOutputStream fragBuf = new ByteArrayOutputStream();
