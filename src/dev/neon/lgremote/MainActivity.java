@@ -80,12 +80,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     private static final int IC_POWER = 1;
     private static final int IC_KEYBOARD = 2;
     private static final int IC_REFRESH = 3;
-    private static final int IC_REWIND = 4;
-    private static final int IC_PLAY = 5;
-    private static final int IC_PAUSE = 6;
-    private static final int IC_STOP = 7;
-    private static final int IC_FF = 8;
-    private static final int IC_GUIDE = 9;
+    private static final int IC_GUIDE = 4;
 
     private WebOsClient tv;
     private ChannelLogoLoader logoLoader;
@@ -347,10 +342,10 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         remote.setOrientation(LinearLayout.VERTICAL);
         remotePage = remote;
 
-        // Dedicated "Now Playing / Last Channel" Card (fixed height so long titles never shift layout)
+        // Dedicated "Now Playing / Last Channel" Card (expanded fixed height so channel & show read clearly)
         channelCard = buildChannelCard();
         LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(86));
         chLp.bottomMargin = dp(10);
         remote.addView(channelCard, chLp);
 
@@ -427,25 +422,11 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         centerBox.addView(touchpadView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout.LayoutParams centerLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.56f);
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.62f);
         centerLp.bottomMargin = dp(10);
         remote.addView(centerBox, centerLp);
 
-        // 5. Media Transport Bar
-        LinearLayout mediaRow = new LinearLayout(this);
-        mediaRow.setOrientation(LinearLayout.HORIZONTAL);
-        mediaRow.setBackground(cardBg(20));
-        mediaRow.setPadding(dp(6), dp(4), dp(6), dp(4));
-        int[] mediaIcons = {IC_REWIND, IC_PLAY, IC_PAUSE, IC_STOP, IC_FF};
-        String[] mediaCmds = {"REWIND", "PLAY", "PAUSE", "STOP", "FASTFORWARD"};
-        for (int i = 0; i < mediaIcons.length; i++) {
-            final String cmd = mediaCmds[i];
-            ImageView b = makeIconKey(mediaIcons[i], TEXT, v -> tv.sendButton(cmd));
-            mediaRow.addView(b, new LinearLayout.LayoutParams(0, dp(40), 1f));
-        }
-        remote.addView(mediaRow, lpMatchWrap(0, 10));
-
-        // 6. Quick Apps Row (Jellyfin featured + other apps, no Netflix/Prime)
+        // 5. Quick Apps Row (Jellyfin featured + other apps, no Netflix/Prime)
         HorizontalScrollView appsScroll = new HorizontalScrollView(this);
         appsScroll.setHorizontalScrollBarEnabled(false);
         appsScroll.setFillViewport(true);
@@ -486,22 +467,22 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 18));
-        card.setPadding(dp(10), dp(8), dp(12), dp(8));
+        card.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 22));
+        card.setPadding(dp(12), dp(10), dp(14), dp(10));
         card.setOnClickListener(v -> { haptic(v); tv.onChannelCardClicked(); });
 
         // Frosted white/pearl logo badge so real broadcast logos pop crisply
         FrameLayout logoBox = new FrameLayout(this);
         GradientDrawable logoBg = new GradientDrawable();
         logoBg.setColor(0xFFF8FAFC);
-        logoBg.setCornerRadius(dp(11));
+        logoBg.setCornerRadius(dp(14));
         logoBg.setStroke(dp(1), isLight ? 0xFFCBD5E1 : 0xFF334155);
         logoBox.setBackground(logoBg);
-        logoBox.setPadding(dp(5), dp(4), dp(5), dp(4));
+        logoBox.setPadding(dp(6), dp(5), dp(6), dp(5));
 
         chLogoFallback = new TextView(this);
         chLogoFallback.setTextColor(Color.WHITE);
-        chLogoFallback.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        chLogoFallback.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         chLogoFallback.setTypeface(Typeface.DEFAULT_BOLD);
         chLogoFallback.setGravity(Gravity.CENTER);
         logoBox.addView(chLogoFallback, new FrameLayout.LayoutParams(
@@ -512,8 +493,8 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         logoBox.addView(chLogoImg, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(dp(58), dp(40));
-        lLp.rightMargin = dp(11);
+        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(dp(76), dp(56));
+        lLp.rightMargin = dp(13);
         card.addView(logoBox, lLp);
 
         // Channel Name + Channel Number + Running TV Show
@@ -526,7 +507,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
 
         chNameView = new TextView(this);
         chNameView.setTextColor(TEXT);
-        chNameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        chNameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         chNameView.setTypeface(Typeface.DEFAULT_BOLD);
         chNameView.setSingleLine(true);
         chNameView.setEllipsize(TextUtils.TruncateAt.END);
@@ -535,7 +516,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
 
         chNumView = new TextView(this);
         chNumView.setTextColor(CYAN);
-        chNumView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        chNumView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         chNumView.setTypeface(Typeface.DEFAULT_BOLD);
         chNumView.setPadding(dp(8), 0, 0, 0);
         topLine.addView(chNumView);
@@ -544,24 +525,22 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
 
         chShowView = new TextView(this);
         chShowView.setTextColor(TEXT_DIM);
-        chShowView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        chShowView.setSingleLine(true);
-        chShowView.setEllipsize(TextUtils.TruncateAt.MARQUEE);
-        chShowView.setMarqueeRepeatLimit(-1);
-        chShowView.setHorizontallyScrolling(true);
-        chShowView.setSelected(true);
+        chShowView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        chShowView.setMaxLines(2);
+        chShowView.setEllipsize(TextUtils.TruncateAt.END);
+        chShowView.setPadding(0, dp(3), 0, 0);
         infoCol.addView(chShowView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         card.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         chBadgeView = new TextView(this);
-        chBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        chBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         chBadgeView.setTypeface(Typeface.DEFAULT_BOLD);
-        chBadgeView.setPadding(dp(8), dp(3), dp(8), dp(3));
+        chBadgeView.setPadding(dp(10), dp(5), dp(10), dp(5));
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bLp.leftMargin = dp(8);
+        bLp.leftMargin = dp(10);
         card.addView(chBadgeView, bLp);
 
         return card;
@@ -1103,21 +1082,11 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         }
     }
 
-    private void setShowText(String next, boolean scroll) {
-        boolean textChanged = !next.equals(chShowView.getText().toString());
-        if (textChanged) chShowView.setText(next);
-        if (scroll) {
-            chShowView.setEllipsize(TextUtils.TruncateAt.MARQUEE);
-            chShowView.setHorizontallyScrolling(true);
-            if (textChanged || !chShowView.isSelected()) {
-                chShowView.setSelected(false);
-                chShowView.setSelected(true);
-            }
-        } else {
-            chShowView.setSelected(false);
-            chShowView.setHorizontallyScrolling(false);
-            chShowView.setEllipsize(TextUtils.TruncateAt.END);
+    private void setShowText(String next, boolean active) {
+        if (!next.equals(chShowView.getText().toString())) {
+            chShowView.setText(next);
         }
+        chShowView.setTextColor(active ? TEXT : TEXT_DIM);
     }
 
     private GradientDrawable pillSolid(int color, int radiusDp) {
@@ -1328,16 +1297,6 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         return iv;
     }
 
-    private ImageView makeIconKey(int iconType, int fg, View.OnClickListener click) {
-        ImageView iv = new ImageView(this);
-        iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        iv.setPadding(dp(10), dp(10), dp(10), dp(10));
-        iv.setImageDrawable(makeVectorIcon(iconType, fg));
-        iv.setBackground(rippleBg(Color.TRANSPARENT, 14));
-        iv.setOnClickListener(v -> { haptic(v); click.onClick(v); });
-        return iv;
-    }
-
     private Drawable makeVectorIcon(int type, int color) {
         return new Drawable() {
             private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1387,20 +1346,6 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                     tip.lineTo(ax - s * 0.18f, ay - s * 0.06f);
                     tip.close();
                     c.drawPath(tip, fill);
-                } else if (type == IC_PLAY) {
-                    drawTri(c, cx - r * 0.45f, cy, r * 1.05f, true);
-                } else if (type == IC_PAUSE) {
-                    float w = r * 0.34f;
-                    c.drawRoundRect(cx - r * 0.55f, cy - r * 0.75f, cx - r * 0.55f + w, cy + r * 0.75f, 3f, 3f, fill);
-                    c.drawRoundRect(cx + r * 0.55f - w, cy - r * 0.75f, cx + r * 0.55f, cy + r * 0.75f, 3f, 3f, fill);
-                } else if (type == IC_STOP) {
-                    c.drawRoundRect(cx - r * 0.68f, cy - r * 0.68f, cx + r * 0.68f, cy + r * 0.68f, s * 0.1f, s * 0.1f, fill);
-                } else if (type == IC_FF) {
-                    drawTri(c, cx - r * 0.8f, cy, r * 0.8f, true);
-                    drawTri(c, cx + r * 0.05f, cy, r * 0.8f, true);
-                } else if (type == IC_REWIND) {
-                    drawTri(c, cx + r * 0.8f, cy, r * 0.8f, false);
-                    drawTri(c, cx - r * 0.05f, cy, r * 0.8f, false);
                 } else if (type == IC_GUIDE) {
                     float left = cx - r * 1.05f;
                     float right = cx + r * 1.05f;
@@ -1410,16 +1355,6 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                         c.drawLine(left + s * 0.22f, y, right, y, stroke);
                     }
                 }
-            }
-
-            private void drawTri(Canvas c, float xBase, float cy, float size, boolean right) {
-                Path p = new Path();
-                float dir = right ? 1f : -1f;
-                p.moveTo(xBase, cy - size * 0.78f);
-                p.lineTo(xBase + dir * size * 1.05f, cy);
-                p.lineTo(xBase, cy + size * 0.78f);
-                p.close();
-                c.drawPath(p, fill);
             }
 
             @Override public void setAlpha(int alpha) { fill.setAlpha(alpha); stroke.setAlpha(alpha); }
