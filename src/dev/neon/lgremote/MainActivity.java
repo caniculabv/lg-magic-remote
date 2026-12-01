@@ -88,6 +88,11 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     private static final int IC_BACK = 10;
     private static final int IC_MENU = 11;
     private static final int IC_EXIT = 12;
+    private static final int IC_PLAY = 13;
+    private static final int IC_PAUSE = 14;
+    private static final int IC_STOP = 15;
+    private static final int IC_REW = 16;
+    private static final int IC_FF = 17;
 
     private WebOsClient tv;
     private ChannelLogoLoader logoLoader;
@@ -107,6 +112,9 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     private String activeChannelKey = "";
     private int powerColor;
     private TextView muteBtn;
+    private TextView mediaMuteBtn;
+    private View numPadView;
+    private View mediaPadView;
     private LinearLayout keyboardBar;
     private EditText keyboardInput;
     private View dpadView;
@@ -120,11 +128,16 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     private EpgViewController epgController;
     private boolean epgOpen = false;
     private boolean padMode = false;
+    private boolean mediaDeckActive = false;
+    private boolean lastAutoMediaContext = false;
     private boolean wasConnectedBeforeConfig = false;
 
     private static boolean initialConnectDone = false;
     private boolean updatingIme = false;
     private String lastSyncedImeText = "";
+    private static final long HW_VOL_REPEAT_MS = 90L;
+    private long lastHwVolStepAtMs = 0L;
+    private int hwVolConsumedMask = 0;
 
     private void initTheme() {
         int nightMask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
@@ -148,7 +161,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             MODE_ACT_BOT = 0xFFF8FAFC;
             MODE_ACT_STROKE = 0xFFCBD5E1;
             RIPPLE_COLOR = 0x1F0F172A;
-            HINT_COLOR = 0x99475569;
+            HINT_COLOR = 0xB8334155;
         } else {
             BG = 0xFF090C12;
             SURF_TOP = 0xFF1A2234;
@@ -156,7 +169,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             SURF_ALT = 0xFF212B42;
             STROKE = 0xFF2A3650;
             TEXT = 0xFFF8FAFC;
-            TEXT_DIM = 0xFF94A3B8;
+            TEXT_DIM = 0xFFAAB8CC;
             CYAN = 0xFF38BDF8;
             GREEN = 0xFF22C55E;
             AMBER = 0xFFF59E0B;
@@ -168,7 +181,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             MODE_ACT_BOT = SURF_ALT;
             MODE_ACT_STROKE = 0xFF3A4A6B;
             RIPPLE_COLOR = 0x33FFFFFF;
-            HINT_COLOR = 0x6694A3B8;
+            HINT_COLOR = 0xB8CBD5E1;
         }
         powerColor = CYAN;
     }
@@ -189,6 +202,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         });
         if (savedInstanceState != null) {
             if (savedInstanceState.getBoolean("padMode", false)) setPadMode(true);
+            if (savedInstanceState.getBoolean("mediaDeckActive", false)) setMediaDeckActive(true);
             if (savedInstanceState.getBoolean("kbOpen", false)) keyboardBar.setVisibility(View.VISIBLE);
             if (savedInstanceState.getBoolean("epgOpen", false)) setEpgPageOpen(true);
         }
@@ -204,6 +218,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         super.onSaveInstanceState(outState);
         outState.putBoolean("epgOpen", epgOpen);
         outState.putBoolean("padMode", padMode);
+        outState.putBoolean("mediaDeckActive", mediaDeckActive);
         outState.putBoolean("kbOpen", keyboardBar != null && keyboardBar.getVisibility() == View.VISIBLE);
         boolean active = wasConnectedBeforeConfig || (tv != null && tv.getState() != WebOsClient.State.DISCONNECTED);
         outState.putBoolean("wasConnected", isChangingConfigurations() && active);
@@ -239,6 +254,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
 
     @Override
     protected void onStop() {
+        hwVolConsumedMask = 0;
         wasConnectedBeforeConfig = isChangingConfigurations() && tv != null && tv.getState() != WebOsClient.State.DISCONNECTED;
         if (epgController != null) epgController.onPause();
         if (chShowView != null) chShowView.setSelected(false);
@@ -271,18 +287,56 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     }
 
     @Override
-    public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (tv.getState() == WebOsClient.State.CONNECTED) {
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (handleHardwareVolumeKey(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    private static int hwVolumeMaskBit(int keyCode) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) return 1;
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) return 2;
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_MUTE) return 4;
+        return 0;
+    }
+
+    /** Routes physical volume keys directly to TV audio across all foreground views when connected. */
+    private boolean handleHardwareVolumeKey(KeyEvent event) {
+        int keyCode = event.getKeyCode();
+        int bit = hwVolumeMaskBit(keyCode);
+        if (bit == 0) return false;
+
+        int action = event.getAction();
+        if (action == KeyEvent.ACTION_UP) {
+            if ((hwVolConsumedMask & bit) != 0) {
+                hwVolConsumedMask &= ~bit;
+                return true;
+            }
+            return false;
+        }
+        if (action != KeyEvent.ACTION_DOWN) return false;
+        if (tv == null || tv.getState() != WebOsClient.State.CONNECTED) return false;
+
+        hwVolConsumedMask |= bit;
+        View decor = getWindow() != null ? getWindow().getDecorView() : null;
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_MUTE) {
+            if (event.getRepeatCount() == 0) {
+                if (decor != null) haptic(decor);
+                tv.toggleMute();
+            }
+            return true;
+        }
+
+        long now = event.getEventTime();
+        if (event.getRepeatCount() == 0 || now - lastHwVolStepAtMs >= HW_VOL_REPEAT_MS) {
+            lastHwVolStepAtMs = now;
+            if (decor != null) haptic(decor);
             if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
                 tv.volumeUp();
-                return true;
-            }
-            if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            } else {
                 tv.volumeDown();
-                return true;
             }
         }
-        return super.onKeyDown(keyCode, event);
+        return true;
     }
 
     private View buildUi() {
@@ -393,11 +447,18 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                 v -> tv.volumeDown());
         midRow.addView(volCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.56f));
 
-        LinearLayout numPad = buildNumericPad();
+        FrameLayout midCenterBox = new FrameLayout(this);
+        numPadView = buildNumericPad();
+        mediaPadView = buildMediaPad();
+        mediaPadView.setVisibility(View.GONE);
+        midCenterBox.addView(numPadView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        midCenterBox.addView(mediaPadView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout.LayoutParams numLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.88f);
         numLp.leftMargin = dp(7);
         numLp.rightMargin = dp(7);
-        midRow.addView(numPad, numLp);
+        midRow.addView(midCenterBox, numLp);
 
         LinearLayout chCol = makeSlimRocker(IC_CH_UP, "CH", IC_CH_DOWN,
                 v -> tv.sendButton("CHANNELUP"),
@@ -654,11 +715,12 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         card.addView(new MagicWheelView(), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
 
-        int priNavFg = isLight ? 0xFF1E293B : 0xFFE2E8F0;
+        int priNavFg = isLight ? 0xFF0F172A : 0xFFF8FAFC;
+        int secNavFg = isLight ? 0xFF334155 : 0xFFCBD5E1;
         addDpadCornerBtn(card, IC_HOME, "HOME", priNavFg, Gravity.TOP | Gravity.START, v -> tv.sendButton("HOME"));
-        addDpadCornerBtn(card, IC_MENU, "MENU", TEXT_DIM, Gravity.TOP | Gravity.END, v -> tv.sendButton("MENU"));
+        addDpadCornerBtn(card, IC_MENU, "MENU", secNavFg, Gravity.TOP | Gravity.END, v -> tv.sendButton("MENU"));
         addDpadCornerBtn(card, IC_BACK, "BACK", priNavFg, Gravity.BOTTOM | Gravity.START, v -> tv.sendButton("BACK"));
-        addDpadCornerBtn(card, IC_EXIT, "EXIT", TEXT_DIM, Gravity.BOTTOM | Gravity.END, v -> tv.sendButton("EXIT"));
+        addDpadCornerBtn(card, IC_EXIT, "EXIT", secNavFg, Gravity.BOTTOM | Gravity.END, v -> tv.sendButton("EXIT"));
         return card;
     }
 
@@ -842,12 +904,26 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
 
     private View buildTouchpad() {
         FrameLayout pad = new FrameLayout(this);
-        pad.setBackground(cardBg(26));
+        pad.setBackground(touchpadBg(26));
+        if (Build.VERSION.SDK_INT >= 29) {
+            pad.addOnLayoutChangeListener((v, left, top, right, bottom, oldL, oldT, oldR, oldB) -> {
+                int w = v.getWidth();
+                int h = v.getHeight();
+                if (w <= 0 || h <= 0) return;
+                int edgeW = Math.min(dp(44), w / 4);
+                int exclH = Math.min(h, dp(200));
+                int topY = (h - exclH) / 2;
+                v.setSystemGestureExclusionRects(Arrays.asList(
+                        new android.graphics.Rect(0, topY, edgeW, topY + exclH),
+                        new android.graphics.Rect(w - edgeW, topY, w, topY + exclH)));
+            });
+        }
 
         TextView hint = new TextView(this);
         hint.setText("Touchpad\nDrag to move cursor • Tap to click • 2-finger scroll");
         hint.setTextColor(HINT_COLOR);
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        hint.setLineSpacing(dp(3), 1f);
         hint.setGravity(Gravity.CENTER);
         pad.addView(hint, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
@@ -913,8 +989,23 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         padMode = pad;
         dpadView.setVisibility(pad ? View.GONE : View.VISIBLE);
         touchpadView.setVisibility(pad ? View.VISIBLE : View.GONE);
+        if (pad) touchpadView.requestLayout();
         styleModeTab(modeDpadBtn, !pad);
         styleModeTab(modePadBtn, pad);
+    }
+
+    private void setMediaDeckActive(boolean media) {
+        mediaDeckActive = media;
+        if (numPadView != null) numPadView.setVisibility(media ? View.GONE : View.VISIBLE);
+        if (mediaPadView != null) mediaPadView.setVisibility(media ? View.VISIBLE : View.GONE);
+    }
+
+    private void syncMediaContext() {
+        boolean autoMedia = tv != null && tv.isMediaContext();
+        if (autoMedia != lastAutoMediaContext) {
+            lastAutoMediaContext = autoMedia;
+            setMediaDeckActive(autoMedia);
+        }
     }
 
     private void toggleKeyboard() {
@@ -1019,10 +1110,10 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             stopKeepAliveService();
         }
         if (state != WebOsClient.State.CONNECTED) {
-            muteBtn.setText("MUTE");
-            muteBtn.setTextColor(TEXT_DIM);
+            updateMuteButtons(-1, false);
             renderChannel(tv.getLastChannel(), false);
         }
+        syncMediaContext();
         if (epgController != null) {
             epgController.onConnectionStateChanged(state);
         }
@@ -1070,6 +1161,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     @Override
     public void onChannelChanged(WebOsClient.ChannelInfo info) {
         renderChannel(info, tv.getState() == WebOsClient.State.CONNECTED);
+        syncMediaContext();
         if (epgController != null) {
             epgController.onActiveChannelUpdated(
                     tv.getCurChannelId(),
@@ -1184,12 +1276,19 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
 
     @Override
     public void onVolumeChanged(int volume, boolean muted) {
-        if (muted) {
-            muteBtn.setText("MUTED");
-            muteBtn.setTextColor(ACCENT);
-        } else {
-            muteBtn.setText(volume >= 0 ? ("VOL " + volume) : "MUTE");
-            muteBtn.setTextColor(TEXT_DIM);
+        updateMuteButtons(volume, muted);
+    }
+
+    private void updateMuteButtons(int volume, boolean muted) {
+        String label = muted ? "MUTED" : (volume >= 0 ? ("VOL " + volume) : "MUTE");
+        int fg = muted ? ACCENT : TEXT_DIM;
+        if (muteBtn != null) {
+            muteBtn.setText(label);
+            muteBtn.setTextColor(fg);
+        }
+        if (mediaMuteBtn != null) {
+            mediaMuteBtn.setText(label);
+            mediaMuteBtn.setTextColor(fg);
         }
     }
 
@@ -1594,6 +1693,11 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         TextView listBtn = makeKey("LIST", TEXT_DIM, 11.5f, v -> tv.sendButton("LIST"));
         listBtn.setBackground(gradRippleBg(DPAD_TOP, DPAD_BOT, 24));
         listBtn.setSingleLine(true);
+        listBtn.setOnLongClickListener(v -> {
+            haptic(v);
+            setMediaDeckActive(true);
+            return true;
+        });
         botRow.addView(listBtn, weightLp(0, 1f, dp(3)));
 
         TextView zeroBtn = makeKey("0", TEXT, 16f, v -> tv.sendButton("0"));
@@ -1609,6 +1713,73 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         bLp.topMargin = dp(6);
         pad.addView(botRow, bLp);
         return pad;
+    }
+
+    /** Context-aware media transport deck shown when a streaming app or HDMI input is active. */
+    private LinearLayout buildMediaPad() {
+        LinearLayout pad = new LinearLayout(this);
+        pad.setOrientation(LinearLayout.VERTICAL);
+        pad.setPadding(0, dp(1), 0, dp(1));
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.addView(makeMediaTile(IC_PLAY, "PLAY", CYAN, v -> tv.sendButton("PLAY")), weightLp(0, 1f, dp(4)));
+        topRow.addView(makeMediaTile(IC_PAUSE, "PAUSE", TEXT, v -> tv.sendButton("PAUSE")), weightLp(dp(4), 1f, 0));
+        pad.addView(topRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.45f));
+
+        LinearLayout midRow = new LinearLayout(this);
+        midRow.setOrientation(LinearLayout.HORIZONTAL);
+        midRow.addView(makeMediaTile(IC_REW, "REW", TEXT, v -> tv.sendButton("REWIND")), weightLp(0, 1f, dp(3)));
+        midRow.addView(makeMediaTile(IC_STOP, "STOP", TEXT_DIM, v -> tv.sendButton("STOP")), weightLp(dp(3), 1f, dp(3)));
+        midRow.addView(makeMediaTile(IC_FF, "FF", TEXT, v -> tv.sendButton("FASTFORWARD")), weightLp(dp(3), 1f, 0));
+        LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.15f);
+        midLp.topMargin = dp(6);
+        pad.addView(midRow, midLp);
+
+        LinearLayout botRow = new LinearLayout(this);
+        botRow.setOrientation(LinearLayout.HORIZONTAL);
+        mediaMuteBtn = makeKey("MUTE", TEXT_DIM, 11.5f, v -> tv.toggleMute());
+        mediaMuteBtn.setBackground(gradRippleBg(DPAD_TOP, DPAD_BOT, 24));
+        mediaMuteBtn.setSingleLine(true);
+        botRow.addView(mediaMuteBtn, weightLp(0, 1f, dp(3)));
+
+        TextView numToggle = makeKey("123", TEXT_DIM, 11.5f, v -> setMediaDeckActive(false));
+        numToggle.setBackground(gradRippleBg(DPAD_TOP, DPAD_BOT, 24));
+        numToggle.setSingleLine(true);
+        botRow.addView(numToggle, weightLp(dp(3), 1f, 0));
+
+        LinearLayout.LayoutParams botLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        botLp.topMargin = dp(6);
+        pad.addView(botRow, botLp);
+        return pad;
+    }
+
+    private LinearLayout makeMediaTile(int iconType, String label, int fg, View.OnClickListener click) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 24));
+
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setImageDrawable(makeVectorIcon(iconType, fg));
+        tile.addView(iv, new LinearLayout.LayoutParams(dp(19), dp(19)));
+
+        TextView tvLbl = new TextView(this);
+        tvLbl.setText(label);
+        tvLbl.setTextColor(fg);
+        tvLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        tvLbl.setTypeface(Typeface.DEFAULT_BOLD);
+        tvLbl.setLetterSpacing(0.05f);
+        tvLbl.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tLp.topMargin = dp(3);
+        tile.addView(tvLbl, tLp);
+
+        tile.setOnClickListener(click);
+        attachPressHaptic(tile);
+        return tile;
     }
 
     private ImageView makeRockerGlyphKey(int iconType, int fg, View.OnClickListener click) {
@@ -1681,11 +1852,21 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         GradientDrawable content = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM, new int[]{MODE_ACT_TOP, MODE_ACT_BOT});
         content.setCornerRadius(dp(radiusDp));
-        content.setStroke(dp(1), MODE_ACT_STROKE);
+        content.setStroke(dp(1), isLight ? 0xFFB8C4D4 : 0xFF475569);
         GradientDrawable mask = new GradientDrawable();
         mask.setColor(Color.WHITE);
         mask.setCornerRadius(dp(radiusDp));
         return new RippleDrawable(ColorStateList.valueOf(RIPPLE_COLOR), content, mask);
+    }
+
+    private GradientDrawable touchpadBg(int radiusDp) {
+        int[] cols = isLight
+                ? new int[]{0xFFFFFFFF, 0xFFF1F5F9}
+                : new int[]{0xFF1F293D, 0xFF141B2B};
+        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, cols);
+        d.setCornerRadius(dp(radiusDp));
+        d.setStroke(dp(1), isLight ? 0xFFB8C4D4 : 0xFF475569);
+        return d;
     }
 
     private TextView makeKey(String label, int color, float sp, View.OnClickListener click) {
@@ -1867,6 +2048,35 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                     arr.lineTo(cx + er * 0.95f, cy);
                     arr.lineTo(cx + er * 0.48f, cy + er * 0.44f);
                     c.drawPath(arr, stroke);
+                } else if (type == IC_PLAY) {
+                    float pr = r * 0.88f;
+                    Path p = new Path();
+                    p.moveTo(cx - pr * 0.55f, cy - pr * 0.88f);
+                    p.lineTo(cx + pr * 0.92f, cy);
+                    p.lineTo(cx - pr * 0.55f, cy + pr * 0.88f);
+                    p.close();
+                    c.drawPath(p, fill);
+                } else if (type == IC_PAUSE) {
+                    float pw = r * 0.28f;
+                    float ph = r * 0.82f;
+                    float gap = r * 0.26f;
+                    c.drawRoundRect(new RectF(cx - gap - pw, cy - ph, cx - gap, cy + ph), pw * 0.35f, pw * 0.35f, fill);
+                    c.drawRoundRect(new RectF(cx + gap, cy - ph, cx + gap + pw, cy + ph), pw * 0.35f, pw * 0.35f, fill);
+                } else if (type == IC_STOP) {
+                    float sr = r * 0.68f;
+                    c.drawRoundRect(new RectF(cx - sr, cy - sr, cx + sr, cy + sr), sr * 0.24f, sr * 0.24f, fill);
+                } else if (type == IC_REW || type == IC_FF) {
+                    float wr = r * 0.96f;
+                    float dir = (type == IC_FF) ? 1f : -1f;
+                    for (int k = 0; k < 2; k++) {
+                        float ox = cx + dir * (k == 0 ? -wr * 0.42f : wr * 0.38f);
+                        Path p = new Path();
+                        p.moveTo(ox + dir * wr * 0.52f, cy);
+                        p.lineTo(ox - dir * wr * 0.34f, cy - wr * 0.62f);
+                        p.lineTo(ox - dir * wr * 0.34f, cy + wr * 0.62f);
+                        p.close();
+                        c.drawPath(p, fill);
+                    }
                 }
             }
 

@@ -1060,7 +1060,16 @@ public final class EpgViewController {
                 h.nextTv.setVisibility(View.GONE);
             }
 
-            h.tuneBtn.setBackground(gradRipple(isLiveCh ? p.green : p.cyan, isLiveCh ? 0xFF15803D : 0xFF0369A1, 16));
+            h.numTv.setOnClickListener(v -> {
+                haptic(v);
+                tv.openChannel(ch);
+            });
+
+            int btnTop = isLiveCh ? (p.isLight ? 0x2016A34A : 0x2422C55E) : (p.isLight ? 0x140284C7 : 0x1A38BDF8);
+            int btnBot = isLiveCh ? (p.isLight ? 0x1016A34A : 0x1422C55E) : (p.isLight ? 0x0A0284C7 : 0x0E38BDF8);
+            int btnStroke = isLiveCh ? (p.isLight ? 0x7016A34A : 0x8022C55E) : (p.isLight ? 0x450284C7 : 0x4D38BDF8);
+            h.tuneBtn.setTextColor(isLiveCh ? p.green : p.cyan);
+            h.tuneBtn.setBackground(gradRippleOutlined(btnTop, btnBot, btnStroke, 16));
             h.tuneBtn.setOnClickListener(v -> {
                 haptic(v);
                 tv.openChannel(ch);

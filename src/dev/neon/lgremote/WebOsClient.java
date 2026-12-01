@@ -1367,6 +1367,10 @@ public final class WebOsClient {
         refreshChannel();
     }
 
+    public boolean isMediaContext() {
+        return state == State.CONNECTED && !currentAppId.isEmpty() && !currentAppId.contains("livetv");
+    }
+
     public void enterText() {
         enterReqId = sendRequest("ssap://com.webos.service.ime/sendEnterKey", null, "request");
     }

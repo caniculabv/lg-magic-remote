@@ -2,15 +2,15 @@
 
 # LG Magic
 
-**Zero-bloat (`~81 KB`) native Android remote & 12-hour Electronic Program Guide (EPG) for LG webOS TVs.**  
+**Zero-bloat (`~85 KB`) native Android remote & 12-hour Electronic Program Guide (EPG) for LG webOS TVs.**  
 Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, AndroidX, or external dependencies.
 
-[![Version](https://img.shields.io/badge/release-v2.2-0A84FF?style=flat-square)](https://github.com/caniculabv/lg-magic-remote/releases/tag/v2.2)
-[![APK Size](https://img.shields.io/badge/APK-~81%20KB-16A34A?style=flat-square)](#build--install)
+[![Version](https://img.shields.io/badge/release-v2.3-0A84FF?style=flat-square)](https://github.com/caniculabv/lg-magic-remote/releases/tag/v2.3)
+[![APK Size](https://img.shields.io/badge/APK-~85%20KB-16A34A?style=flat-square)](#build--install)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%E2%80%9335)-3DDC84?style=flat-square)](#build--install)
 [![Stack](https://img.shields.io/badge/Dependencies-Zero%20(Pure%20Java)-64748B?style=flat-square)](#project-structure)
 
-[Screenshots](#screenshots) • [Features](#features) • [What's New in v2.2](#whats-fixed--newly-implemented-v22) • [Project Structure](#project-structure) • [Build & Install](#build--install) • [Setup](#first-time-tv-setup)
+[Screenshots](#screenshots) • [Features](#features) • [What's New in v2.3](#whats-fixed--newly-implemented-v23) • [Project Structure](#project-structure) • [Build & Install](#build--install) • [Setup](#first-time-tv-setup)
 
 </div>
 
@@ -28,9 +28,9 @@ Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, Android
       <sub>WoL ready, cached <code>LAST</code> show, brushed <code>VOL</code>/<code>CH</code> rockers, <code>3×4</code> pad &amp; slim crimson wheel</sub>
     </td>
     <td align="center" width="33%">
-      <img src="screenshots/remote-light.png" width="240" alt="LG Magic Remote Deck in Light Mode connected live to LG TV" /><br />
-      <strong>Remote Deck (Light • Live)</strong><br />
-      <sub>Live SSAP status, green <code>LIVE</code> badge, brushed metallic D-Pad ring &amp; vector app pills</sub>
+      <img src="screenshots/remote-light.png" width="240" alt="LG Magic Remote Deck in Light Mode" /><br />
+      <strong>Remote Deck (Light)</strong><br />
+      <sub>Frosted Light palette, anchored <code>D-PAD | TOUCHPAD</code> pill, brushed metallic wheel &amp; vector app pills</sub>
     </td>
     <td align="center" width="33%">
       <img src="screenshots/touchpad-dark.png" width="240" alt="LG Magic Pointer Touchpad Mode" /><br />
@@ -64,8 +64,9 @@ Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, Android
 - **Instant Wi-Fi Control**: Pure-Java RFC 6455 WebSocket client (`ws://:3000` with automatic `wss://:3001` TLS fallback) and Magic Pointer socket support.
 - **Compact `64dp` Live Channel & Show Banner**: Displays the active/last channel, show schedule, and status pill with centered channel number (`LIVE` / `LAST` / `SWITCH`), paired with marginless Dark-Mode-adapted HD channel logos. Tapping the banner while inside an app or HDMI input switches straight back to Live TV.
 - **Ergonomic Control Deck**:
-  - Slim brushed `VOL` (`+ / −`) and `CH` (`▲ / ▼`) rockers flanking a frosted stadium-pill `3×4` numeric keypad (`1–9` and **`LIST` | `0` | `MUTE`**).
-  - Switchable between the 4-way metallic D-Pad (`OK` + slim crimson ribbed scroll wheel + corner **`HOME`**, **`MENU`**, **`BACK`**, **`EXIT`** tiles) and a Magic Pointer Touchpad via the **`D-PAD | TOUCHPAD`** pill below.
+  - Slim brushed `VOL` (`+ / −`) and `CH` (`▲ / ▼`) rockers flanking a context-aware center deck: frosted stadium-pill `3×4` numeric keypad (`1–9` and **`LIST` | `0` | `MUTE`**) during Live TV, automatically swapping to a **Media Transport Deck** (`PLAY`, `PAUSE`, `REW`, `STOP`, `FF`, `MUTE`, `123`) when streaming apps or HDMI inputs are active (plus long-press `LIST` to switch manually).
+  - Switchable between the 4-way metallic D-Pad (`OK` + slim crimson ribbed scroll wheel + corner **`HOME`**, **`MENU`**, **`BACK`**, **`EXIT`** tiles) and a hairline-bordered Magic Pointer Touchpad (with Android API 29+ edge Back-gesture exclusion) via the **`D-PAD | TOUCHPAD`** pill permanently anchored below.
+- **Hardware Volume Key Mapping**: Intercepts physical phone Volume Up, Volume Down, and Volume Mute keys in the foreground via `dispatchKeyEvent` (across Remote, Touchpad, Keyboard, and EPG) to control TV audio directly with repeat throttling and haptic feedback.
 - **Unified Vector Quick Apps & HDMI Pills**: Native-DPI vector brand marks (`Jellyfin`, `HBO Max`, `YouTube`, `Web Browser`) and HDMI source buttons (`HDMI 1`, `Samsung`, `HDMI 3`) matching frosted Light/Dark surfaces.
 - **Full-Page 12-Hour EPG Guide (Works Even With TV Off)**:
   - Stream-parses cached XMLTV schedules (`epg_ripper_RO1.xml.gz` + `epg_ripper_HU1.xml.gz`, `2h` TTL, `24h` RAM horizon) alongside live TV SSAP channel/program queries.
@@ -80,7 +81,20 @@ Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, Android
 
 ---
 
-## What's Fixed & Newly Implemented (v2.2)
+## What's Fixed & Newly Implemented (v2.3)
+
+### Newly Implemented
+- **Hardware Volume Key Mapping (`MainActivity`)**: Overrode `dispatchKeyEvent` (`ACTION_DOWN` / `ACTION_UP` paired bitmask) so physical phone Volume Up/Down/Mute keys control TV audio directly across all foreground views—even while `EditText` search/keyboard bars are focused—with `90 ms` hold-repeat throttling, tactile haptics, and zero Android volume HUD leaks.
+- **Context-Aware `3×4` Keypad ↔ Media Deck (`MainActivity`, `WebOsClient`)**: Automatically swaps the numeric keypad for spacious vector media controls (`PLAY`, `PAUSE`, `REW`, `STOP`, `FF`, synced `MUTE`, and `123` override) whenever a streaming app or external HDMI input is active (`WebOsClient.isMediaContext()`), plus long-press `LIST` to switch manually.
+- **Touchpad Edge Gesture Protection (`MainActivity`)**: Registered `setSystemGestureExclusionRects` on both left and right `44dp` edges of `Touchpad` (API 29–35) so edge pointer drags never accidentally trigger Android's predictive Back gesture.
+
+### Visual & Ergonomic Refinements
+- **Dark Mode Corner & Touchpad Contrast (`MainActivity`)**: Lifted Dark Mode `TEXT_DIM`, `HINT_COLOR`, D-Pad corner tile foregrounds (`HOME`, `MENU`, `BACK`, `EXIT`), sculpted tile borders, and gave the Touchpad a dedicated `1dp` hairline rim & lifted gradient surface so bounds are crisp in dark rooms.
+- **Toned-Down EPG Tune Pills (`EpgViewController`)**: Replaced bright solid-blue row play circles with calm translucent tinted outlined pills (`cyan` / `green`) and wired the `CH <n>` badge to tune directly while row taps expand the 12-hour schedule drawer.
+- **Consistent Layout & Fixed Header Slots**: Permanently anchored `D-PAD | TOUCHPAD` below the wheel/touchpad container and kept `[EPG]`, `[Keyboard]`, `[Reconnect]` in fixed top-right header positions across Remote and EPG views.
+
+<details>
+<summary><strong>Previous Release Notes (v2.2)</strong></summary>
 
 ### Layout & Visual Polish
 - **Active Channel Card (`MainActivity`)**: Removed the unused media transport bar, refined banner height to `64dp` while keeping content size intact, centered the channel number cleanly beneath `LIVE`/`LAST`/`SWITCH`, and eliminated white box margins around logos.
@@ -93,6 +107,8 @@ Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, Android
 - **Persistent Connection Out of Focus & Screen-Off (`TvKeepAliveService`, `WsClient`, `WebOsClient`, `MainActivity`)**: Removed disconnect on `onStop()`, added `TvKeepAliveService` (`FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING` + `WifiLock`), added 20s WebSocket `PING` keepalives and `setKeepAlive(true)`, and added automatic reconnect in `onStart()` unless explicitly powered off.
 - **External ARC Volume Accuracy (`WebOsClient`)**: Subscribed to both `audio/getVolume` and `audio/getStatus`, added `450ms` post-command sync polling, and suppressed misleading stale shadow numbers (`VOL <n>` → `MUTE`/`MUTED`) when `supportvolume` is `false` under HDMI-ARC (`mastervolume_ext_speaker_arc`).
 - **Concurrency & Stability Fixes**: Secured shared `WebOsClient` maps with `ConcurrentHashMap`, validated malformed URIs/hosts and shutdown executors in `WsClient`, self-healed corrupt `.xml.gz` caches in `XmltvGuideLoader`, resolved dotted offline XMLTV channel IDs cleanly on tune, skipped redundant EPG program fetches, fixed multi-touch pointer-up coordinate tracking, and preserved EPG/Touchpad/Keyboard/connection state across Day/Night theme recreations.
+
+</details>
 
 <details>
 <summary><strong>Previous Release Notes (v2.1)</strong></summary>
@@ -118,8 +134,8 @@ Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, Android
 
 ## Project Structure
 
-- [`AndroidManifest.xml`](AndroidManifest.xml) — App metadata (`v2.2`), foreground-service permissions, and `singleTask` launcher activity (`dev.neon.lgremote`)
-- [`src/dev/neon/lgremote/MainActivity.java`](src/dev/neon/lgremote/MainActivity.java) — Adaptive Dark/Light UI, Remote/EPG view stack, `3×4` keypad, `MagicWheelView`, Touchpad, and lifecycle management
+- [`AndroidManifest.xml`](AndroidManifest.xml) — App metadata (`v2.3`), foreground-service permissions, and `singleTask` launcher activity (`dev.neon.lgremote`)
+- [`src/dev/neon/lgremote/MainActivity.java`](src/dev/neon/lgremote/MainActivity.java) — Adaptive Dark/Light UI, Remote/EPG view stack, context-aware `3×4` / Media Deck, `MagicWheelView`, edge-protected Touchpad, hardware volume routing, and lifecycle management
 - [`src/dev/neon/lgremote/TvKeepAliveService.java`](src/dev/neon/lgremote/TvKeepAliveService.java) — `remoteMessaging` foreground service & `WifiLock` keeping TV sockets alive across screen locks
 - [`src/dev/neon/lgremote/EpgViewController.java`](src/dev/neon/lgremote/EpgViewController.java) — Searchable channel guide, HD filter, live 60s ticker, and 12-hour schedule drawer
 - [`src/dev/neon/lgremote/XmltvGuideLoader.java`](src/dev/neon/lgremote/XmltvGuideLoader.java) — Streaming `.xml.gz` XMLTV parser, 12-hour windowing, icon extraction, and offline guide cache
