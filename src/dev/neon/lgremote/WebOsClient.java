@@ -9,9 +9,11 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONArray;
@@ -125,6 +127,8 @@ public final class WebOsClient {
     private String pgmSubId;
     private String chListReqId;
     private String openChReqId;
+    private String imeSubId;
+    private String enterReqId;
     private String powerOffReqId;
     private String launchReqId;
     private volatile String pendingButton;
@@ -133,6 +137,8 @@ public final class WebOsClient {
     private volatile long pendingLaunchExpiry;
     private volatile AppItem lastLaunchedItem;
     private volatile int wolRetries = 0;
+    private volatile boolean tvImeFocused = false;
+    private volatile long lastImeWarnMs = 0L;
     private volatile String currentAppId = "";
     private volatile String curChId = "";
     private volatile String curChNum = "";
@@ -146,6 +152,7 @@ public final class WebOsClient {
     private final List<AppItem> cachedInputs = new ArrayList<>();
     private final List<EpgChannel> cachedChannelList = new ArrayList<>();
     private final Map<String, String> pgmListReqIds = new HashMap<>();
+    private final Set<String> imeReqIds = new HashSet<>();
     private final Map<String, List<EpgProgram>> cachedPrograms = new HashMap<>();
 
     public WebOsClient(Context ctx, Callback cb) {
@@ -215,7 +222,9 @@ public final class WebOsClient {
         pendingLaunchItem = null;
         pendingChannel = null;
         lastLaunchedItem = null;
+        tvImeFocused = false;
         pgmListReqIds.clear();
+        imeReqIds.clear();
         mainHandler.removeCallbacksAndMessages(null);
         closeSockets();
         setState(State.DISCONNECTED, "Disconnected");
@@ -588,6 +597,23 @@ public final class WebOsClient {
                         }
                     }, 700);
                 }
+            } else if (id.equals(imeSubId) && payload != null) {
+                JSONObject w = payload.optJSONObject("currentWidget");
+                if (w != null) {
+                    tvImeFocused = w.optBoolean("focus", false);
+                }
+            } else if (id.equals(enterReqId)) {
+                enterReqId = null;
+                if ("error".equals(type)) {
+                    sendButton("ENTER");
+                }
+            } else if (imeReqIds.remove(id) && "error".equals(type)) {
+                Log.d("LGRemote", "IME error: " + msg);
+                long now = System.currentTimeMillis();
+                if (!tvImeFocused && (now - lastImeWarnMs) > 4000L) {
+                    lastImeWarnMs = now;
+                    mainHandler.post(() -> cb.onToast("TV keyboard inactive — open a TV text box first (some apps only allow D-Pad)"));
+                }
             }
         } catch (Exception ignored) {}
     }
@@ -733,7 +759,9 @@ public final class WebOsClient {
         curChName = "";
         curChImg = "";
         curShow = "";
+        tvImeFocused = false;
         pgmListReqIds.clear();
+        imeReqIds.clear();
         ptrReqId = sendRequest("ssap://com.webos.service.networkinput/getPointerInputSocket", null, "request");
         volSubId = sendRequest("ssap://audio/getVolume", null, "subscribe");
         connReqId = sendRequest("ssap://com.webos.service.connectionmanager/getinfo", null, "request");
@@ -743,6 +771,7 @@ public final class WebOsClient {
         chSubId = sendRequest("ssap://tv/getCurrentChannel", null, "subscribe");
         pgmSubId = sendRequest("ssap://tv/getChannelCurrentProgramInfo", null, "subscribe");
         chListReqId = sendRequest("ssap://tv/getChannelList", null, "request");
+        imeSubId = sendRequest("ssap://com.webos.service.ime/registerRemoteKeyboard", null, "subscribe");
 
         final AppItem toLaunch = pendingLaunchItem;
         final EpgChannel toChannel = pendingChannel;
@@ -879,7 +908,9 @@ public final class WebOsClient {
         pendingLaunchItem = null;
         pendingChannel = null;
         lastLaunchedItem = null;
+        tvImeFocused = false;
         pgmListReqIds.clear();
+        imeReqIds.clear();
         mainHandler.removeCallbacksAndMessages(null);
         closeSockets();
         setState(State.DISCONNECTED, "TV off");
@@ -1150,16 +1181,28 @@ public final class WebOsClient {
     }
 
     public void insertText(String text) {
+        insertText(text, false);
+    }
+
+    public void insertText(String text, boolean replace) {
+        if (text == null || text.isEmpty()) return;
         try {
-            sendRequest("ssap://com.webos.service.ime/insertText",
-                    new JSONObject().put("text", text).put("replace", 0), "request");
+            String id = sendRequest("ssap://com.webos.service.ime/insertText",
+                    new JSONObject().put("text", text).put("replace", replace), "request");
+            if (!id.isEmpty()) imeReqIds.add(id);
         } catch (Exception ignored) {}
     }
 
     public void backspaceText() {
+        backspaceText(1);
+    }
+
+    public void backspaceText(int count) {
+        if (count <= 0) return;
         try {
-            sendRequest("ssap://com.webos.service.ime/deleteCharacters",
-                    new JSONObject().put("count", 1), "request");
+            String id = sendRequest("ssap://com.webos.service.ime/deleteCharacters",
+                    new JSONObject().put("count", count), "request");
+            if (!id.isEmpty()) imeReqIds.add(id);
         } catch (Exception ignored) {}
     }
 
@@ -1174,6 +1217,6 @@ public final class WebOsClient {
     }
 
     public void enterText() {
-        sendRequest("ssap://com.webos.service.ime/sendEnterKey", null, "request");
+        enterReqId = sendRequest("ssap://com.webos.service.ime/sendEnterKey", null, "request");
     }
 }

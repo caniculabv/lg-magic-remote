@@ -118,6 +118,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
 
     private static boolean initialConnectDone = false;
     private boolean updatingIme = false;
+    private String lastSyncedImeText = "";
 
     private void initTheme() {
         int nightMask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
@@ -581,46 +582,69 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         keyboardInput.setBackground(null);
         keyboardInput.setSingleLine(true);
         keyboardInput.setImeOptions(EditorInfo.IME_ACTION_SEND);
-        keyboardInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        keyboardInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         keyboardInput.addTextChangedListener(new TextWatcher() {
-            private int prevLen = 0;
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-                prevLen = s.length();
-            }
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override
+            public void afterTextChanged(Editable s) {
                 if (updatingIme) return;
-                if (s.length() > prevLen && count > 0) {
-                    tv.insertText(s.subSequence(start, start + count).toString());
-                } else if (s.length() < prevLen) {
-                    tv.backspaceText();
+                String next = s != null ? s.toString() : "";
+                int common = 0;
+                int maxCommon = Math.min(lastSyncedImeText.length(), next.length());
+                while (common < maxCommon && lastSyncedImeText.charAt(common) == next.charAt(common)) {
+                    common++;
                 }
+                int delCount = lastSyncedImeText.length() - common;
+                String added = next.substring(common);
+                lastSyncedImeText = next;
+                if (delCount > 0) tv.backspaceText(delCount);
+                if (!added.isEmpty()) tv.insertText(added, false);
             }
-            @Override public void afterTextChanged(Editable s) {}
+        });
+        keyboardInput.setOnKeyListener((v, keyCode, event) -> {
+            if (keyCode == KeyEvent.KEYCODE_DEL
+                    && event != null && event.getAction() == KeyEvent.ACTION_DOWN
+                    && keyboardInput.getText().length() == 0) {
+                tv.backspaceText(1);
+                return true;
+            }
+            return false;
         });
         keyboardInput.setOnEditorActionListener((v, actionId, event) -> {
-            tv.enterText();
-            updatingIme = true;
-            keyboardInput.setText("");
-            updatingIme = false;
+            if (event != null && event.getAction() != KeyEvent.ACTION_DOWN) return true;
+            submitKeyboardLine();
             return true;
         });
         bar.addView(keyboardInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView delBtn = makeKey("DEL", TEXT_DIM, 12, v -> tv.backspaceText());
+        TextView delBtn = makeKey("DEL", TEXT_DIM, 12, v -> {
+            Editable ed = keyboardInput.getText();
+            if (ed != null && ed.length() > 0) {
+                ed.delete(ed.length() - 1, ed.length());
+            } else {
+                tv.backspaceText(1);
+            }
+        });
         delBtn.setBackground(rippleBg(SURF_ALT, 12));
         bar.addView(delBtn, new LinearLayout.LayoutParams(dp(48), dp(36)));
 
-        TextView enterBtn = makeKey("SEND", CYAN, 12, v -> {
-            tv.enterText();
-            updatingIme = true;
-            keyboardInput.setText("");
-            updatingIme = false;
-        });
+        TextView enterBtn = makeKey("SEND", CYAN, 12, v -> submitKeyboardLine());
         enterBtn.setBackground(rippleBg(SURF_ALT, 12));
         LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(dp(56), dp(36));
         eLp.leftMargin = dp(6);
         bar.addView(enterBtn, eLp);
         return bar;
+    }
+
+    private void submitKeyboardLine() {
+        tv.enterText();
+        updatingIme = true;
+        lastSyncedImeText = "";
+        keyboardInput.setText("");
+        updatingIme = false;
     }
 
     private View buildDpad() {
