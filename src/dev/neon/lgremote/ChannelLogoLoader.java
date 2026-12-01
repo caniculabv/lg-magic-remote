@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.util.LruCache;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.ByteArrayOutputStream;
@@ -18,12 +19,13 @@ import java.io.OutputStreamWriter;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -37,17 +39,39 @@ public final class ChannelLogoLoader {
     private static final String LOGOS_CSV = "https://raw.githubusercontent.com/iptv-org/database/master/data/logos.csv";
     private static final String CHANNELS_CSV = "https://raw.githubusercontent.com/iptv-org/database/master/data/channels.csv";
     private static final long INDEX_TTL_MS = 14L * 24 * 60 * 60 * 1000;
+    private static final Map<String, String> DIRECT_FALLBACKS = new HashMap<>();
+
+    static {
+        DIRECT_FALLBACKS.put("balcanmusictv", "https://yt3.googleusercontent.com/y_gJ7eazr8ckHb_pHsLGsQXOAfByuvyE4zorJ_lP-UHZJ89C3zuRbmP25gBwXrWfqCXzbhoIJA=s240-c-k-c0x00ffffff-no-rj");
+        DIRECT_FALLBACKS.put("balcanmusic", "https://yt3.googleusercontent.com/y_gJ7eazr8ckHb_pHsLGsQXOAfByuvyE4zorJ_lP-UHZJ89C3zuRbmP25gBwXrWfqCXzbhoIJA=s240-c-k-c0x00ffffff-no-rj");
+        DIRECT_FALLBACKS.put("fishingandhunting", "https://static.cinemagia.ro/img/tv_station/the-fishing-and-hunting-channel.jpg");
+        DIRECT_FALLBACKS.put("thefishinghuntingchannel", "https://static.cinemagia.ro/img/tv_station/the-fishing-and-hunting-channel.jpg");
+        DIRECT_FALLBACKS.put("rtt", "https://yt3.googleusercontent.com/ytc/AIdro_kHiv1cDm4XYtgrHlQb2cq3Yx21W--Z5RcPR5EzqI7w_w=s240-c-k-c0x00ffffff-no-rj");
+    }
 
     private final File cacheDir;
     private final File indexFile;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final ExecutorService exec = Executors.newSingleThreadExecutor();
+    private final ExecutorService exec = Executors.newFixedThreadPool(4);
+    private final Object indexLock = new Object();
+    private final LruCache<String, Bitmap> memCache = new LruCache<>(160);
+    private final Map<String, List<Listener>> inFlight = new HashMap<>();
+    private final Set<String> missingKeys = new HashSet<>();
+    private final Map<String, String> xmltvIcons = new HashMap<>();
     private Map<String, String> memoryIndex;
 
     public ChannelLogoLoader(Context ctx) {
         this.cacheDir = new File(ctx.getFilesDir(), "ch_logos");
         if (!cacheDir.exists()) cacheDir.mkdirs();
-        this.indexFile = new File(ctx.getFilesDir(), "logo_index.tsv");
+        this.indexFile = new File(ctx.getFilesDir(), "logo_index_v2.tsv");
+    }
+
+    public void registerXmltvIcons(Map<String, String> icons) {
+        if (icons == null || icons.isEmpty()) return;
+        synchronized (inFlight) {
+            xmltvIcons.putAll(icons);
+            missingKeys.clear();
+        }
     }
 
     public void shutdown() {
@@ -70,12 +94,23 @@ public final class ChannelLogoLoader {
     public Bitmap loadCachedExact(String channelName) {
         String key = normalize(stripSuffix(channelName));
         if (key.isEmpty()) return null;
+        Bitmap mem = memCache.get(key);
+        if (mem != null) return mem;
         File f = new File(cacheDir, key + ".png");
         if (!f.exists()) return null;
         try {
-            return BitmapFactory.decodeFile(f.getAbsolutePath());
+            Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
+            if (bmp != null) memCache.put(key, bmp);
+            return bmp;
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    public boolean isKnownMissing(String channelName) {
+        String key = normalize(stripSuffix(channelName));
+        synchronized (inFlight) {
+            return missingKeys.contains(key);
         }
     }
 
@@ -90,29 +125,58 @@ public final class ChannelLogoLoader {
             return;
         }
 
+        boolean startTask = false;
+        synchronized (inFlight) {
+            if (missingKeys.contains(key)) return;
+            List<Listener> waiting = inFlight.get(key);
+            if (waiting == null) {
+                waiting = new ArrayList<>();
+                inFlight.put(key, waiting);
+                startTask = true;
+            }
+            waiting.add(listener);
+        }
+        if (!startTask) return;
+
         exec.execute(() -> {
-            Bitmap again = loadCachedExact(channelName);
-            if (again != null) {
-                mainHandler.post(() -> listener.onLogoLoaded(key, again));
-                return;
-            }
-            Bitmap bmp = null;
-            if (tvImgUrl != null && tvImgUrl.startsWith("http")) {
-                bmp = downloadBitmap(tvImgUrl);
-            }
-            if (bmp == null) {
-                String url = lookupUrl(channelName);
-                if (url != null && !url.isEmpty()) {
-                    Log.d(TAG, "Fetching logo for '" + channelName + "': " + url);
-                    bmp = downloadBitmap(url);
+            Bitmap result = null;
+            try {
+                Bitmap again = loadCachedExact(channelName);
+                if (again != null) {
+                    result = again;
+                } else {
+                    Bitmap bmp = null;
+                    if (tvImgUrl != null && tvImgUrl.startsWith("http")) {
+                        bmp = downloadBitmap(tvImgUrl);
+                    }
+                    if (bmp == null) {
+                        for (String url : lookupUrls(channelName)) {
+                            if (url == null || url.isEmpty()) continue;
+                            Log.d(TAG, "Fetching logo for '" + channelName + "': " + url);
+                            bmp = downloadBitmap(url);
+                            if (bmp != null) break;
+                        }
+                    }
+                    if (bmp != null) {
+                        Bitmap scaled = scaleBitmap(bmp, 192);
+                        memCache.put(key, scaled);
+                        savePng(new File(cacheDir, key + ".png"), scaled);
+                        saveLastCopy(scaled);
+                        result = scaled;
+                    }
                 }
-            }
-            if (bmp != null) {
-                Bitmap scaled = scaleBitmap(bmp, 192);
-                savePng(new File(cacheDir, key + ".png"), scaled);
-                saveLastCopy(scaled);
-                final Bitmap result = scaled;
-                mainHandler.post(() -> listener.onLogoLoaded(key, result));
+            } finally {
+                final List<Listener> listeners;
+                synchronized (inFlight) {
+                    listeners = inFlight.remove(key);
+                    if (result == null) missingKeys.add(key);
+                }
+                if (result != null && listeners != null && !listeners.isEmpty()) {
+                    final Bitmap finalBmp = result;
+                    mainHandler.post(() -> {
+                        for (Listener l : listeners) l.onLogoLoaded(key, finalBmp);
+                    });
+                }
             }
         });
     }
@@ -127,49 +191,48 @@ public final class ChannelLogoLoader {
         } catch (Exception ignored) {}
     }
 
-    private String lookupUrl(String channelName) {
-        ensureIndexLoaded();
-        if (memoryIndex == null || memoryIndex.isEmpty()) return null;
-
-        String stripped = stripSuffix(channelName);
-        String[] candidates = {
-            normalize(channelName),
-            normalize(stripped),
-            normalize(stripped) + "tv",
-            normalize(stripped.replace("tv", ""))
-        };
-        for (String c : candidates) {
-            if (c.isEmpty()) continue;
-            String u = memoryIndex.get(c);
-            if (u != null) return u;
-        }
-        // Prefix fallback for minor regional variants (e.g., "tvr1" vs "tvr1ro")
-        String base = normalize(stripped);
-        if (base.length() >= 4) {
-            for (Map.Entry<String, String> e : memoryIndex.entrySet()) {
-                if (e.getKey().equals(base + "ro") || e.getKey().equals(base + "hd")) {
-                    return e.getValue();
-                }
+    private List<String> lookupUrls(String channelName) {
+        List<String> urls = new ArrayList<>(4);
+        List<String> candidates = ChannelAliases.candidateKeys(channelName);
+        synchronized (inFlight) {
+            for (String c : candidates) {
+                String u = xmltvIcons.get(c);
+                if (u != null && !u.isEmpty() && !urls.contains(u)) urls.add(u);
             }
         }
-        return null;
+        for (String c : candidates) {
+            String u = DIRECT_FALLBACKS.get(c);
+            if (u != null && !u.isEmpty() && !urls.contains(u)) urls.add(u);
+        }
+
+        ensureIndexLoaded();
+        if (memoryIndex != null && !memoryIndex.isEmpty()) {
+            for (String c : candidates) {
+                String u = memoryIndex.get(c);
+                if (u != null && !u.isEmpty() && !urls.contains(u)) urls.add(u);
+            }
+        }
+        return urls;
     }
 
     private void ensureIndexLoaded() {
         if (memoryIndex != null && !memoryIndex.isEmpty()) return;
-        if (indexFile.exists() && (System.currentTimeMillis() - indexFile.lastModified()) < INDEX_TTL_MS) {
-            Map<String, String> loaded = readIndexFile();
-            if (!loaded.isEmpty()) {
-                memoryIndex = loaded;
-                return;
+        synchronized (indexLock) {
+            if (memoryIndex != null && !memoryIndex.isEmpty()) return;
+            if (indexFile.exists() && (System.currentTimeMillis() - indexFile.lastModified()) < INDEX_TTL_MS) {
+                Map<String, String> loaded = readIndexFile();
+                if (!loaded.isEmpty()) {
+                    memoryIndex = loaded;
+                    return;
+                }
             }
-        }
-        Map<String, String> built = fetchAndBuildIndex();
-        if (!built.isEmpty()) {
-            memoryIndex = built;
-            writeIndexFile(built);
-        } else if (indexFile.exists()) {
-            memoryIndex = readIndexFile();
+            Map<String, String> built = fetchAndBuildIndex();
+            if (!built.isEmpty()) {
+                memoryIndex = built;
+                writeIndexFile(built);
+            } else if (indexFile.exists()) {
+                memoryIndex = readIndexFile();
+            }
         }
     }
 
@@ -236,12 +299,16 @@ public final class ChannelLogoLoader {
                         String name = cols.get(1).trim();
                         String alts = cols.get(2).trim();
                         String country = cols.get(5).trim().toUpperCase(Locale.US);
-                        int rank = "RO".equals(country) ? 20 : (("GB".equals(country) || "US".equals(country) || "FR".equals(country) || "DE".equals(country)) ? 5 : 3);
+                        int rank = "RO".equals(country) ? 20
+                                : ("HU".equals(country) ? 10
+                                : (("GB".equals(country) || "US".equals(country) || "DE".equals(country)) ? 6
+                                : ("FR".equals(country) ? 4 : 3)));
                         putRanked(result, resultRank, normalize(name), url, rank);
                         putRanked(result, resultRank, normalize(stripSuffix(name)), url, rank);
                         if (!alts.isEmpty()) {
+                            int altRank = Math.max(1, rank - 3);
                             for (String alt : alts.split(";")) {
-                                putRanked(result, resultRank, normalize(alt), url, rank - 1);
+                                putRanked(result, resultRank, normalize(alt), url, altRank);
                             }
                         }
                     }
@@ -269,6 +336,7 @@ public final class ChannelLogoLoader {
         if ("PNG".equals(fmt)) s = 5;
         else if ("WEBP".equals(fmt)) s = 4;
         else if ("JPEG".equals(fmt) || "JPG".equals(fmt)) s = 2;
+        else if ("GIF".equals(fmt)) s = 1;
         if (url.contains("imgur.com") || url.contains("wikimedia.org")) s += 1;
         return s;
     }
@@ -281,7 +349,7 @@ public final class ChannelLogoLoader {
         int slash = rest.lastIndexOf('/');
         if (slash < 0) return null;
         String file = rest.substring(slash + 1);
-        return url.substring(0, idx) + "/wikipedia/commons/thumb/" + rest + "/320px-" + file + ".png";
+        return url.substring(0, idx) + "/wikipedia/commons/thumb/" + rest + "/330px-" + file + ".png";
     }
 
     private Map<String, String> readIndexFile() {
@@ -346,14 +414,11 @@ public final class ChannelLogoLoader {
     }
 
     public static String stripSuffix(String name) {
-        if (name == null) return "";
-        return name.replaceAll("(?i)\\s+(HD|UHD|4K|SD|RO|TV\\s+HD)$", "").trim();
+        return ChannelAliases.stripSuffix(name);
     }
 
     public static String normalize(String s) {
-        if (s == null) return "";
-        String norm = Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
-        return norm.toLowerCase(Locale.US).replaceAll("[^a-z0-9]", "");
+        return ChannelAliases.normalize(s);
     }
 
     private static List<String> parseCsvLine(String line) {

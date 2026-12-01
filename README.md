@@ -1,29 +1,49 @@
-# LG Magic (LG webOS Remote)
+# LG Magic (LG webOS Remote + 12h EPG)
 
-Zero-bloat, ~49 KB native Android remote for LG webOS TVs built with pure Android platform APIs—no Gradle, Kotlin, AndroidX, or external dependencies.
+Zero-bloat (~69 KB) native Android remote & 12-hour Electronic Program Guide (EPG) for LG webOS TVs built with pure Android platform APIs—no Gradle, Kotlin, AndroidX, or external dependencies.
 
 ## Features
 - **Instant Wi-Fi Control**: Pure-Java RFC 6455 WebSocket client (`ws://:3000` with automatic `wss://:3001` TLS fallback) and Magic Pointer socket support.
-- **Automatic IP-Change Recovery**: If the saved TV IP becomes unreachable, runs SSDP discovery (`urn:lge-com:service:webos-second-screen:1` / `MediaRenderer`), matches your TV's UDN/name, updates the IP, and reconnects.
+- **Full-Page 12-Hour EPG Guide (Works Even With TV Off)**:
+  - Dedicated EPG view toggled from the top bar (`IC_GUIDE`), returning smoothly to the remote via `REMOTE` or system Back.
+  - Fetches, caches (`2h` TTL, `24h` RAM horizon), and stream-parses XMLTV schedules (`epg_ripper_RO1.xml.gz` + `epg_ripper_HU1.xml.gz`) alongside live TV SSAP channel/program queries (`ssap://tv/getChannelList`, `ssap://tv/getChannelProgramInfo`).
+  - Displays current airing show (`NOW` progress bar), next-up show preview, remaining 12-hour count, and a scrollable 12-hour schedule drawer per channel.
+  - Auto-ticks every 60 seconds while visible and stays browsable & manually syncable (`SYNC`) even when the TV is powered off or before first TV pairing.
+  - Supports instant channel tuning (`ssap://tv/openChannel`) and **Wake-Into-Channel** via Wake-on-LAN (`WAKE & WATCH`) when the TV is off.
+- **Broadcast Channel Logos & Aliases**:
+  - Multi-source logo pipeline (`ChannelLogoLoader` + XMLTV icons + `iptv-org/database`) with a 160-entry `LruCache`, 4-thread parallel downloader, shared in-flight callbacks, and normalized cable alias resolution (`ChannelAliases`).
 - **Dedicated Channel & Running Show Banner**:
-  - Reads the active channel (`tv/getCurrentChannel`) and running TV program with schedule (`tv/getChannelCurrentProgramInfo`), scrolling long live titles horizontally without shifting the layout.
-  - Displays real broadcast channel logos (checking TV metadata first, then fetching & caching PNG/WebP logos from `iptv-org/database`).
-  - Persists the last watched channel, show, and cached logo on disk so they remain visible even when the TV is off (`LAST` mode).
-- **Magic Wheel & Touchpad**: Switchable between a custom-drawn 4-way metallic ring with a crimson ribbed scroll wheel (tap for `OK`, drag vertically to scroll) and a Magic Pointer touchpad (drag to move, tap to click, two-finger drag to scroll).
+  - Reads active channel and live program info, scrolls long titles cleanly without layout shift, and preserves the last watched channel when offline (`LAST` mode).
+- **Magic Wheel & Touchpad**: Switchable between a 4-way metallic ring with a ribbed scroll wheel (`OK` / scroll) and a Magic Pointer touchpad (move, tap click, two-finger scroll).
 - **Wake-on-LAN & Wake-Into-App**:
-  - Automatically captures your TV's wired/Wi-Fi MAC address via `com.webos.service.connectionmanager/getinfo` on pairing.
   - Color-coded Power button: **Blue** (TV off), **Green** (waking/connecting), **Red** (connected).
-  - Tapping any app or HDMI input while the TV is off wakes the TV and launches directly into that app/input once booted.
-- **Persisted App & Input Launchers**: Caches your TV's launcher apps and HDMI inputs locally so buttons remain visible while the TV is off, alongside media transport keys, inline TV keyboard input, and phone hardware volume key support.
-- **Adaptive Dark/Light Theme & Low Battery Footprint**: Follows system Dark/Light mode (`minSdk 26`, `targetSdk 35` edge-to-edge), disconnects WebSockets immediately on `onStop()`, and auto-connects only on cold start (`singleTask`).
+  - Tapping any app, HDMI input, or EPG channel while the TV is off wakes the TV via WoL and launches/tunes directly once connected.
+- **Adaptive Dark/Light Theme & Low Battery Footprint**: Follows system Day/Night mode (`minSdk 26`, `targetSdk 35` edge-to-edge), closes WebSockets on `onStop()`, and auto-connects only on cold start (`singleTask`).
+
+## What's Fixed & Newly Implemented (v2.0)
+
+### Fixed
+- **Missing Channel Logos**: Fixed single-pass suffix stripping (`Euronews RO HD`), `&` normalization mismatches (`Fishing and Hunting` → `thefishinghuntingchannel`), Wikimedia SVG thumbnail URL step (`320px-` HTTP 400 → `330px-`), `GIF` logo decoding support (`VP TV`), `iptv-org` regional collision priority, coalesced in-flight listener callbacks for HD/SD channel pairs, and verified fallback icons (`Balcan Music TV`, `RTT`).
+- **Remote UI & Connection Stability**: Guarded WebSocket callbacks against stale socket close races, cleared `MUTE` display on disconnect, updated `setManualTv` to reset mismatched pairing credentials cleanly on IP changes, added pointer-count reset on two-finger touchpad gestures, and smoothed ripple/stroke styling across Light and Dark modes.
+- **ROM vs Minority Guide Priority**: Prioritized Romanian (`.ro`) XMLTV feeds ahead of Hungarian (`.hu`) feeds so dual-listed channels (`Eurosport HD`, `Euronews RO HD`) always display local Romanian schedules.
+- **APK Tracking Cleanup**: Untracked build artifact `lg-remote.apk.idsig` and ignored `*.idsig` in `.gitignore`.
+
+### Newly Implemented
+- **Full-Body EPG Guide View (`EpgViewController`)**: Channel search by name or number, `ALL CHANNELS` / `HD` filter chips, `NOW` jump-to-current-channel button, independent `SYNC` with last-updated timestamp, 60-second live refresh ticker, expandable 12-hour schedule drawer with elapsed progress bars, and automatic soft-keyboard dismissal on channel selection.
+- **12-Hour Offline-Capable XMLTV Engine (`XmltvGuideLoader`)**: Streaming `XmlPullParser` parser for `epg_ripper_RO1.xml.gz` and `epg_ripper_HU1.xml.gz` with 2-hour freshness refresh, offline fallback channel lineup prior to TV pairing, and zero-stall scroll prefetching.
+- **Channel List & Tuning APIs (`WebOsClient`)**: Added `getChannelList`, `getChannelProgramInfo`, `openChannel`, persisted `savedChannelsJson`, numeric sorting, and Wake-Into-Channel queuing.
+- **Alias Normalization & 4-Thread Logo Loader (`ChannelAliases`, `ChannelLogoLoader`)**: Shared multi-pass suffix stripping, curated cable aliases, 160-item `LruCache`, and 4-worker parallel bitmap loading.
 
 ## Project Structure
-- `AndroidManifest.xml` — App metadata, permissions, and `singleTask` launcher activity (`dev.neon.lgremote`)
-- `src/dev/neon/lgremote/MainActivity.java` — Adaptive Dark/Light UI, `MagicWheelView`, Touchpad, Channel Banner, and lifecycle management
-- `src/dev/neon/lgremote/WebOsClient.java` — SSAP protocol, subscriptions, Wake-on-LAN, wake-into-app queue, and local preference caching
-- `src/dev/neon/lgremote/WsClient.java` — Minimal RFC 6455 `ws://` / `wss://` WebSocket client with dedicated async writer thread
-- `src/dev/neon/lgremote/SsdpDiscovery.java` — LAN SSDP discovery (`MulticastLock`-scoped) and UDP Wake-on-LAN sender
-- `src/dev/neon/lgremote/ChannelLogoLoader.java` — Real channel logo lookup and on-disk bitmap cache
+- `AndroidManifest.xml` — App metadata (`v2.0`), permissions, and `singleTask` launcher activity (`dev.neon.lgremote`)
+- `src/dev/neon/lgremote/MainActivity.java` — Adaptive Dark/Light UI, Remote/EPG view stack, `MagicWheelView`, Touchpad, and lifecycle management
+- `src/dev/neon/lgremote/EpgViewController.java` — Searchable channel guide, HD filter, live 60s ticker, and 12-hour schedule drawer
+- `src/dev/neon/lgremote/XmltvGuideLoader.java` — Streaming `.xml.gz` XMLTV parser, 12-hour windowing, icon extraction, and offline guide cache
+- `src/dev/neon/lgremote/ChannelLogoLoader.java` — Real channel logo lookup, `LruCache`, 4-thread downloader, and disk PNG cache
+- `src/dev/neon/lgremote/ChannelAliases.java` — Shared suffix stripping and cable channel alias normalization
+- `src/dev/neon/lgremote/WebOsClient.java` — SSAP protocol, EPG/channel RPCs, Wake-on-LAN, wake-into-app/channel queue, and preference caching
+- `src/dev/neon/lgremote/WsClient.java` — Minimal RFC 6455 `ws://` / `wss://` WebSocket client with async writer thread
+- `src/dev/neon/lgremote/SsdpDiscovery.java` — LAN SSDP discovery and UDP Wake-on-LAN sender
 - `res/` — Adaptive launcher icon and Day/Night styles
 - `build.sh` & `proguard-rules.pro` — Direct `aapt2` + `javac` + `r8` + `zipalign` + `apksigner` build pipeline
 
@@ -38,4 +58,4 @@ adb install -r lg-remote.apk
 ## First-Time TV Setup
 1. Ensure your phone and LG webOS TV are on the same Wi-Fi/LAN network.
 2. On the TV, enable **Mobile TV On → Turn On via Wi-Fi** (under **Settings → General → Devices → External Devices → TV On With Mobile**, or **Network** on older webOS) for Wake-on-LAN, and **LG Connect Apps** if present.
-3. Open **LG Magic** and accept the one-time pairing prompt on your TV screen. Your `client-key`, MAC address, apps, inputs, and last channel are saved automatically.
+3. Open **LG Magic** and accept the one-time pairing prompt on your TV screen. Your `client-key`, MAC address, apps, inputs, channel lineup, and last channel are saved automatically. (The 12-hour EPG works immediately even while the TV is off.)

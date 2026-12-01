@@ -85,9 +85,11 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     private static final int IC_PAUSE = 6;
     private static final int IC_STOP = 7;
     private static final int IC_FF = 8;
+    private static final int IC_GUIDE = 9;
 
     private WebOsClient tv;
     private ChannelLogoLoader logoLoader;
+    private XmltvGuideLoader xmltvLoader;
     private View statusDot;
     private TextView statusLabel;
     private ImageView powerBtn;
@@ -109,6 +111,10 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     private TextView modePadBtn;
     private LinearLayout appsRow;
     private LinearLayout inputsRow;
+    private ImageView epgBtn;
+    private View remotePage;
+    private EpgViewController epgController;
+    private boolean epgOpen = false;
 
     private static boolean initialConnectDone = false;
     private boolean updatingIme = false;
@@ -166,10 +172,14 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         initTheme();
         tv = new WebOsClient(this, this);
         logoLoader = new ChannelLogoLoader(this);
+        xmltvLoader = new XmltvGuideLoader(this, logoLoader);
         setContentView(buildUi());
         applySystemBarAppearance();
         loadDefaultApps();
         renderChannel(tv.getLastChannel(), false);
+        xmltvLoader.loadAsync(false, count -> {
+            if (epgController != null) epgController.onXmltvUpdated();
+        });
         if (!initialConnectDone) {
             initialConnectDone = true;
             tv.connect();
@@ -203,6 +213,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
 
     @Override
     protected void onStop() {
+        if (epgController != null) epgController.onPause();
         if (chShowView != null) chShowView.setSelected(false);
         if (tv != null && tv.getState() != WebOsClient.State.DISCONNECTED) {
             tv.disconnect();
@@ -211,9 +222,19 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     }
 
     @Override
+    public void onBackPressed() {
+        if (epgOpen) {
+            setEpgPageOpen(false);
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
     protected void onDestroy() {
         if (isFinishing()) initialConnectDone = false;
         if (tv != null) tv.disconnect();
+        if (xmltvLoader != null) xmltvLoader.shutdown();
         if (logoLoader != null) logoLoader.shutdown();
         super.onDestroy();
     }
@@ -221,6 +242,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     @Override
     protected void onResume() {
         super.onResume();
+        if (epgController != null) epgController.onResume();
     }
 
     @Override
@@ -267,14 +289,14 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
 
-        powerBtn = makeIconRoundBtn(IC_POWER, 46, SURF_ALT, CYAN, v -> tv.powerToggle());
+        powerBtn = makeIconRoundBtn(IC_POWER, 44, SURF_ALT, CYAN, v -> tv.powerToggle());
         topBar.addView(powerBtn);
 
         LinearLayout statusPill = new LinearLayout(this);
         statusPill.setOrientation(LinearLayout.HORIZONTAL);
         statusPill.setGravity(Gravity.CENTER_VERTICAL);
-        statusPill.setBackground(cardBg(23));
-        statusPill.setPadding(dp(14), dp(0), dp(14), dp(0));
+        statusPill.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 22));
+        statusPill.setPadding(dp(12), dp(0), dp(12), dp(0));
         statusPill.setOnClickListener(v -> { haptic(v); showTvSettingsDialog(null); });
 
         statusDot = new View(this);
@@ -283,44 +305,58 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         dotBg.setColor(TEXT_DIM);
         statusDot.setBackground(dotBg);
         LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(9), dp(9));
-        dotLp.rightMargin = dp(9);
+        dotLp.rightMargin = dp(8);
         statusPill.addView(statusDot, dotLp);
 
         statusLabel = new TextView(this);
         statusLabel.setTextColor(TEXT);
-        statusLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        statusLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         statusLabel.setTypeface(Typeface.DEFAULT_BOLD);
         statusLabel.setSingleLine(true);
         statusLabel.setEllipsize(TextUtils.TruncateAt.END);
         statusLabel.setText(tv.getSavedName());
         statusPill.addView(statusLabel);
 
-        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        pillLp.leftMargin = dp(8);
-        pillLp.rightMargin = dp(8);
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        pillLp.leftMargin = dp(6);
+        pillLp.rightMargin = dp(6);
         topBar.addView(statusPill, pillLp);
 
-        ImageView kbBtn = makeIconRoundBtn(IC_KEYBOARD, 46, SURF_TOP, TEXT, v -> toggleKeyboard());
-        LinearLayout.LayoutParams kbLp = new LinearLayout.LayoutParams(dp(46), dp(46));
-        kbLp.rightMargin = dp(8);
+        epgBtn = makeIconRoundBtn(IC_GUIDE, 44, SURF_TOP, TEXT, v -> setEpgPageOpen(!epgOpen));
+        LinearLayout.LayoutParams epgLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        epgLp.rightMargin = dp(6);
+        topBar.addView(epgBtn, epgLp);
+
+        ImageView kbBtn = makeIconRoundBtn(IC_KEYBOARD, 44, SURF_TOP, TEXT, v -> {
+            if (epgOpen) setEpgPageOpen(false);
+            toggleKeyboard();
+        });
+        LinearLayout.LayoutParams kbLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        kbLp.rightMargin = dp(6);
         topBar.addView(kbBtn, kbLp);
 
-        ImageView scanBtn = makeIconRoundBtn(IC_REFRESH, 46, SURF_TOP, CYAN, v -> tv.scanNetwork());
+        ImageView scanBtn = makeIconRoundBtn(IC_REFRESH, 44, SURF_TOP, CYAN, v -> tv.scanNetwork());
         topBar.addView(scanBtn);
 
         root.addView(topBar, lpMatchWrap(0, 10));
+
+        // Main Content Stack (Remote Deck <-> Full EPG Guide Page)
+        FrameLayout contentStack = new FrameLayout(this);
+        LinearLayout remote = new LinearLayout(this);
+        remote.setOrientation(LinearLayout.VERTICAL);
+        remotePage = remote;
 
         // Dedicated "Now Playing / Last Channel" Card (fixed height so long titles never shift layout)
         channelCard = buildChannelCard();
         LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
         chLp.bottomMargin = dp(10);
-        root.addView(channelCard, chLp);
+        remote.addView(channelCard, chLp);
 
         // Optional inline keyboard bar
         keyboardBar = buildKeyboardBar();
         keyboardBar.setVisibility(View.GONE);
-        root.addView(keyboardBar, lpMatchWrap(0, 10));
+        remote.addView(keyboardBar, lpMatchWrap(0, 10));
 
         // 2. Volume / Navigation / Channel Deck
         LinearLayout midRow = new LinearLayout(this);
@@ -362,7 +398,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.94f);
         midLp.bottomMargin = dp(10);
-        root.addView(midRow, midLp);
+        remote.addView(midRow, midLp);
 
         // 3. Mode Toggle (D-Pad | Touchpad)
         LinearLayout modeSwitch = new LinearLayout(this);
@@ -378,7 +414,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         modePadBtn = makeModeTab("TOUCHPAD", false, v -> setPadMode(true));
         modeSwitch.addView(modeDpadBtn, new LinearLayout.LayoutParams(0, dp(32), 1f));
         modeSwitch.addView(modePadBtn, new LinearLayout.LayoutParams(0, dp(32), 1f));
-        root.addView(modeSwitch, lpMatchWrap(0, 10));
+        remote.addView(modeSwitch, lpMatchWrap(0, 10));
 
         // 4. Center Interactive Zone (Magic Wheel D-Pad or Touchpad)
         FrameLayout centerBox = new FrameLayout(this);
@@ -392,7 +428,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         LinearLayout.LayoutParams centerLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.56f);
         centerLp.bottomMargin = dp(10);
-        root.addView(centerBox, centerLp);
+        remote.addView(centerBox, centerLp);
 
         // 5. Media Transport Bar
         LinearLayout mediaRow = new LinearLayout(this);
@@ -406,7 +442,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             ImageView b = makeIconKey(mediaIcons[i], TEXT, v -> tv.sendButton(cmd));
             mediaRow.addView(b, new LinearLayout.LayoutParams(0, dp(40), 1f));
         }
-        root.addView(mediaRow, lpMatchWrap(0, 10));
+        remote.addView(mediaRow, lpMatchWrap(0, 10));
 
         // 6. Quick Apps Row (Jellyfin featured + other apps, no Netflix/Prime)
         HorizontalScrollView appsScroll = new HorizontalScrollView(this);
@@ -415,7 +451,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         appsRow = new LinearLayout(this);
         appsRow.setOrientation(LinearLayout.HORIZONTAL);
         appsScroll.addView(appsRow);
-        root.addView(appsScroll, lpMatchWrap(0, 10));
+        remote.addView(appsScroll, lpMatchWrap(0, 10));
 
         // 7. Quick Inputs Row (HDMI 1 / 2 / 3)
         HorizontalScrollView inputsScroll = new HorizontalScrollView(this);
@@ -424,7 +460,23 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         inputsRow = new LinearLayout(this);
         inputsRow.setOrientation(LinearLayout.HORIZONTAL);
         inputsScroll.addView(inputsRow);
-        root.addView(inputsScroll, lpMatchWrap(0, 0));
+        remote.addView(inputsScroll, lpMatchWrap(0, 0));
+
+        contentStack.addView(remote, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        EpgViewController.Palette epgPalette = new EpgViewController.Palette(
+                isLight, BG, SURF_TOP, SURF_BOT, SURF_ALT, STROKE, TEXT, TEXT_DIM,
+                CYAN, GREEN, AMBER, ACCENT, MODE_ACT_TOP, MODE_ACT_BOT, MODE_ACT_STROKE,
+                RIPPLE_COLOR, HINT_COLOR);
+        epgController = new EpgViewController(this, tv, logoLoader, xmltvLoader, epgPalette, () -> setEpgPageOpen(false));
+        View epgView = epgController.getView();
+        epgView.setVisibility(View.GONE);
+        contentStack.addView(epgView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        root.addView(contentStack, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         return root;
     }
@@ -433,8 +485,9 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(cardBg(18));
+        card.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 18));
         card.setPadding(dp(10), dp(8), dp(12), dp(8));
+        card.setOnClickListener(v -> { haptic(v); tv.refreshChannel(); });
 
         // Frosted white/pearl logo badge so real broadcast logos pop crisply
         FrameLayout logoBox = new FrameLayout(this);
@@ -606,7 +659,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             ridgeHiPaint.setStrokeCap(Paint.Cap.ROUND);
             wheelRimPaint.setStyle(Paint.Style.STROKE);
             wheelRimPaint.setColor(0x55FDA4AF);
-            arrowPaint.setColor(isLight ? 0xFF475569 : TEXT_DIM);
+            arrowPaint.setColor(isLight ? 0xFF334155 : 0xFFCBD5E1);
             arrowPaint.setStyle(Paint.Style.FILL);
             activePaint.setColor(RIPPLE_COLOR);
         }
@@ -775,6 +828,10 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                     moved = false;
                     scrollAccum = 0;
                     return true;
+                } else if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP) {
+                    lastX = e.getX();
+                    lastY = e.getY();
+                    return true;
                 } else if (action == MotionEvent.ACTION_MOVE) {
                     float dx = e.getX() - lastX;
                     float dy = e.getY() - lastY;
@@ -872,7 +929,10 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                     tv.setManualTv(ipEdit.getText().toString(), macEdit.getText().toString());
                     tv.connect();
                 })
-                .setNeutralButton("Scan Wi-Fi", (d, w) -> tv.scanNetwork())
+                .setNeutralButton("Scan Wi-Fi", (d, w) -> {
+                    onToast("Scanning Wi-Fi for LG TVs...");
+                    tv.scanNetwork();
+                })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
@@ -901,13 +961,63 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             powerBtn.setImageDrawable(makeVectorIcon(IC_POWER, powerColor));
         }
         if (state != WebOsClient.State.CONNECTED) {
+            muteBtn.setText("MUTE");
+            muteBtn.setTextColor(TEXT_DIM);
             renderChannel(tv.getLastChannel(), false);
+        }
+        if (epgController != null) {
+            epgController.onConnectionStateChanged(state);
+        }
+    }
+
+    private void setEpgPageOpen(boolean open) {
+        epgOpen = open;
+        if (remotePage != null) remotePage.setVisibility(open ? View.GONE : View.VISIBLE);
+        if (epgController != null) {
+            epgController.getView().setVisibility(open ? View.VISIBLE : View.GONE);
+            if (open) epgController.onOpen();
+            else epgController.onClose();
+        }
+        if (epgBtn != null) {
+            epgBtn.setImageDrawable(makeVectorIcon(IC_GUIDE, open ? CYAN : TEXT));
+            GradientDrawable shape = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{open ? MODE_ACT_TOP : SURF_TOP, open ? MODE_ACT_BOT : SURF_BOT});
+            shape.setShape(GradientDrawable.OVAL);
+            shape.setStroke(dp(1), open ? CYAN : STROKE);
+            epgBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(RIPPLE_COLOR), shape, shape));
+        }
+        if (!open) {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null && getCurrentFocus() != null) {
+                imm.hideSoftInputFromWindow(getCurrentFocus().getWindowToken(), 0);
+            }
         }
     }
 
     @Override
     public void onChannelChanged(WebOsClient.ChannelInfo info) {
         renderChannel(info, tv.getState() == WebOsClient.State.CONNECTED);
+        if (epgController != null) {
+            epgController.onActiveChannelUpdated(
+                    tv.getCurChannelId(),
+                    info != null ? info.number : "",
+                    info != null ? info.name : "");
+        }
+    }
+
+    @Override
+    public void onChannelListLoaded(List<WebOsClient.EpgChannel> channels) {
+        if (epgController != null) {
+            epgController.onChannelListLoaded(channels);
+        }
+    }
+
+    @Override
+    public void onChannelProgramsLoaded(String channelId, List<WebOsClient.EpgProgram> programs) {
+        if (epgController != null) {
+            epgController.onChannelProgramsLoaded(channelId, programs);
+        }
     }
 
     private void renderChannel(WebOsClient.ChannelInfo info, boolean connected) {
@@ -932,7 +1042,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             setShowText(info.show.isEmpty() ? "Last channel • TV off" : ("Last: " + info.show), false);
             chBadgeView.setText("LAST");
             chBadgeView.setTextColor(TEXT_DIM);
-            chBadgeView.setBackground(pillSolid(SURF_ALT, 8));
+            chBadgeView.setBackground(pillOutlined(SURF_ALT, STROKE, 8));
         } else if (info.isLive) {
             setShowText(info.show.isEmpty() ? "Live TV" : info.show, true);
             chBadgeView.setText("LIVE");
@@ -942,7 +1052,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             setShowText(info.show.isEmpty() ? "Last TV channel" : info.show, false);
             chBadgeView.setText("LAST");
             chBadgeView.setTextColor(TEXT_DIM);
-            chBadgeView.setBackground(pillSolid(SURF_ALT, 8));
+            chBadgeView.setBackground(pillOutlined(SURF_ALT, STROKE, 8));
         }
 
         String key = ChannelLogoLoader.normalize(ChannelLogoLoader.stripSuffix(info.name));
@@ -990,6 +1100,14 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
         d.setCornerRadius(dp(radiusDp));
+        return d;
+    }
+
+    private GradientDrawable pillOutlined(int color, int strokeColor, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radiusDp));
+        d.setStroke(dp(1), strokeColor);
         return d;
     }
 
@@ -1130,7 +1248,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         col.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.15f));
 
         TextView m = makeKey(midLbl, TEXT_DIM, 12, onMid);
-        m.setBackground(rippleBg(SURF_ALT, 12));
+        m.setBackground(gradRippleBg(SURF_ALT, SURF_BOT, 12));
         col.addView(m, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.85f));
 
         TextView b = makeKey(botLbl, TEXT, 14, onBot);
@@ -1259,6 +1377,14 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                 } else if (type == IC_REWIND) {
                     drawTri(c, cx + r * 0.8f, cy, r * 0.8f, false);
                     drawTri(c, cx - r * 0.05f, cy, r * 0.8f, false);
+                } else if (type == IC_GUIDE) {
+                    float left = cx - r * 1.05f;
+                    float right = cx + r * 1.05f;
+                    float[] ys = {cy - r * 0.62f, cy, cy + r * 0.62f};
+                    for (float y : ys) {
+                        c.drawCircle(left + s * 0.04f, y, s * 0.07f, fill);
+                        c.drawLine(left + s * 0.22f, y, right, y, stroke);
+                    }
                 }
             }
 

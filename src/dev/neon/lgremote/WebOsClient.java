@@ -6,7 +6,13 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -43,11 +49,52 @@ public final class WebOsClient {
         }
     }
 
+    public static final class EpgChannel {
+        public final String channelId;
+        public final String number;
+        public final String name;
+        public final String mode;
+        public final boolean isHd;
+        public final String imgUrl;
+
+        public EpgChannel(String channelId, String number, String name, String mode, boolean isHd, String imgUrl) {
+            this.channelId = channelId != null ? channelId : "";
+            this.number = number != null ? number : "";
+            this.name = name != null ? name : "";
+            this.mode = mode != null ? mode : "";
+            this.isHd = isHd;
+            this.imgUrl = imgUrl != null ? imgUrl : "";
+        }
+    }
+
+    public static final class EpgProgram {
+        public final String title;
+        public final String description;
+        public final String startTime;
+        public final String endTime;
+        public final long startMs;
+        public final long endMs;
+        public final boolean isLive;
+
+        public EpgProgram(String title, String description, String startTime, String endTime,
+                long startMs, long endMs, boolean isLive) {
+            this.title = title != null ? title : "";
+            this.description = description != null ? description : "";
+            this.startTime = startTime != null ? startTime : "";
+            this.endTime = endTime != null ? endTime : "";
+            this.startMs = startMs;
+            this.endMs = endMs;
+            this.isLive = isLive;
+        }
+    }
+
     public interface Callback {
         void onStateChanged(State state, String statusText);
         void onVolumeChanged(int volume, boolean muted);
         void onChannelChanged(ChannelInfo info);
         void onAppsLoaded(List<AppItem> apps);
+        void onChannelListLoaded(List<EpgChannel> channels);
+        void onChannelProgramsLoaded(String channelId, List<EpgProgram> programs);
         void onTvListDiscovered(List<SsdpDiscovery.TvInfo> tvs);
         void onToast(String msg);
     }
@@ -76,14 +123,18 @@ public final class WebOsClient {
     private String fgSubId;
     private String chSubId;
     private String pgmSubId;
+    private String chListReqId;
+    private String openChReqId;
     private String powerOffReqId;
     private String launchReqId;
     private volatile String pendingButton;
     private volatile AppItem pendingLaunchItem;
+    private volatile EpgChannel pendingChannel;
     private volatile long pendingLaunchExpiry;
     private volatile AppItem lastLaunchedItem;
     private volatile int wolRetries = 0;
     private volatile String currentAppId = "";
+    private volatile String curChId = "";
     private volatile String curChNum = "";
     private volatile String curChName = "";
     private volatile String curChImg = "";
@@ -93,6 +144,9 @@ public final class WebOsClient {
 
     private final List<AppItem> cachedApps = new ArrayList<>();
     private final List<AppItem> cachedInputs = new ArrayList<>();
+    private final List<EpgChannel> cachedChannelList = new ArrayList<>();
+    private final Map<String, String> pgmListReqIds = new HashMap<>();
+    private final Map<String, List<EpgProgram>> cachedPrograms = new HashMap<>();
 
     public WebOsClient(Context ctx, Callback cb) {
         this.ctx = ctx.getApplicationContext();
@@ -105,6 +159,9 @@ public final class WebOsClient {
     public String getSavedName() { return prefs.getString("name", "LG webOS TV"); }
     public String getSavedMac() { return prefs.getString("mac", ""); }
     public boolean isPaired() { return !prefs.getString("clientKey", "").isEmpty(); }
+    public String getCurChannelId() { return curChId; }
+    public String getCurChannelNumber() { return curChNum; }
+    public String getCurChannelName() { return curChName; }
 
     public ChannelInfo getLastChannel() {
         return new ChannelInfo(
@@ -116,9 +173,15 @@ public final class WebOsClient {
     }
 
     public void setManualTv(String ip, String mac) {
+        String cleanIp = ip != null ? ip.trim() : "";
+        String prevIp = getSavedIp();
         SharedPreferences.Editor ed = prefs.edit();
-        if (ip != null) ed.putString("ip", ip.trim());
+        if (ip != null) ed.putString("ip", cleanIp);
         if (mac != null) ed.putString("mac", mac.trim());
+        if (!cleanIp.isEmpty() && !cleanIp.equals(prevIp)) {
+            ed.remove("udn").remove("clientKey").remove("savedAppsJson").remove("savedInputsJson").remove("savedChannelsJson");
+            ed.putString("name", "LG TV (" + cleanIp + ")");
+        }
         ed.apply();
     }
 
@@ -129,7 +192,7 @@ public final class WebOsClient {
                 .putString("udn", tv.udn)
                 .putString("name", tv.name);
         if (!oldUdn.isEmpty() && !tv.udn.isEmpty() && !oldUdn.equals(tv.udn)) {
-            ed.remove("clientKey").remove("mac").remove("savedAppsJson").remove("savedInputsJson");
+            ed.remove("clientKey").remove("mac").remove("savedAppsJson").remove("savedInputsJson").remove("savedChannelsJson");
         }
         ed.apply();
         connect();
@@ -150,13 +213,17 @@ public final class WebOsClient {
         userDisconnected = true;
         wolRetries = 0;
         pendingLaunchItem = null;
+        pendingChannel = null;
         lastLaunchedItem = null;
+        pgmListReqIds.clear();
         mainHandler.removeCallbacksAndMessages(null);
         closeSockets();
         setState(State.DISCONNECTED, "Disconnected");
     }
 
     public void scanNetwork() {
+        userDisconnected = false;
+        wolRetries = 0;
         setState(State.DISCOVERING, "Scanning Wi-Fi for LG TV...");
         new Thread(() -> {
             List<SsdpDiscovery.TvInfo> tvs = SsdpDiscovery.discover(ctx, 2200);
@@ -175,7 +242,9 @@ public final class WebOsClient {
         new Thread(() -> {
             List<SsdpDiscovery.TvInfo> tvs = SsdpDiscovery.discover(ctx, 2300);
             if (tvs.isEmpty()) {
-                mainHandler.post(() -> setState(State.DISCONNECTED, "TV offline or not found"));
+                mainHandler.post(() -> {
+                    if (!userDisconnected) setState(State.DISCONNECTED, "TV offline or not found");
+                });
                 return;
             }
             String savedUdn = prefs.getString("udn", "");
@@ -218,21 +287,24 @@ public final class WebOsClient {
         closeSockets();
         setState(State.CONNECTING, "Connecting to " + ip + "...");
         String url = (useTls ? "wss://" : "ws://") + ip + ":" + (useTls ? 3001 : 3000);
-        ssapWs = new WsClient(url, new WsClient.Listener() {
+        final WsClient[] ref = new WsClient[1];
+        ref[0] = new WsClient(url, new WsClient.Listener() {
             @Override
             public void onOpen() {
+                if (ssapWs != ref[0]) return;
                 prefs.edit().putBoolean("useTls", useTls).apply();
                 sendRegister();
             }
 
             @Override
             public void onMessage(String text) {
+                if (ssapWs != ref[0]) return;
                 handleSsapMessage(text);
             }
 
             @Override
             public void onClosed(String reason) {
-                if (userDisconnected) return;
+                if (userDisconnected || ssapWs != ref[0]) return;
                 if (state == State.CONNECTING && !isFallbackPort) {
                     mainHandler.post(() -> connectToIp(ip, !useTls, true));
                     return;
@@ -250,11 +322,14 @@ public final class WebOsClient {
                     return;
                 }
                 mainHandler.post(() -> {
-                    closePointer();
-                    setState(State.DISCONNECTED, "Disconnected");
+                    if (ssapWs == ref[0]) {
+                        closePointer();
+                        setState(State.DISCONNECTED, "Disconnected");
+                    }
                 });
             }
         });
+        ssapWs = ref[0];
         ssapWs.connect(2200);
     }
 
@@ -391,11 +466,13 @@ public final class WebOsClient {
                         }, 1500);
                     }
                 } else if (payload != null) {
+                    String chId = payload.optString("channelId", "").trim();
                     String num = payload.optString("channelNumber", "").trim();
                     String name = payload.optString("channelName", "").trim();
                     String img = payload.optString("imgUrl", payload.optString("channelLogo", "")).trim();
                     if (!num.isEmpty() || !name.isEmpty()) {
                         boolean changed = !name.equals(curChName) || !num.equals(curChNum);
+                        if (!chId.isEmpty()) curChId = chId;
                         curChNum = num;
                         curChName = name;
                         if (!img.isEmpty()) curChImg = img;
@@ -489,6 +566,27 @@ public final class WebOsClient {
                         }
                     }
                     notifyApps();
+                }
+            } else if (id.equals(chListReqId) && payload != null) {
+                JSONArray arr = payload.optJSONArray("channelList");
+                if (arr != null) {
+                    parseAndPublishChannelList(arr);
+                }
+            } else if (pgmListReqIds.containsKey(id)) {
+                String chId = pgmListReqIds.remove(id);
+                if (chId != null) {
+                    parseAndPublishPrograms(chId, "error".equals(type) ? null : payload);
+                }
+            } else if (id.equals(openChReqId)) {
+                if ("error".equals(type)) {
+                    mainHandler.post(() -> cb.onToast("Could not switch channel"));
+                } else {
+                    mainHandler.postDelayed(() -> {
+                        if (state == State.CONNECTED) {
+                            chSubId = sendRequest("ssap://tv/getCurrentChannel", null, "subscribe");
+                            pgmSubId = sendRequest("ssap://tv/getChannelCurrentProgramInfo", null, "subscribe");
+                        }
+                    }, 700);
                 }
             }
         } catch (Exception ignored) {}
@@ -630,10 +728,12 @@ public final class WebOsClient {
         channelRetries = 0;
         pgmRetries = 0;
         currentAppId = "";
+        curChId = "";
         curChNum = "";
         curChName = "";
         curChImg = "";
         curShow = "";
+        pgmListReqIds.clear();
         ptrReqId = sendRequest("ssap://com.webos.service.networkinput/getPointerInputSocket", null, "request");
         volSubId = sendRequest("ssap://audio/getVolume", null, "subscribe");
         connReqId = sendRequest("ssap://com.webos.service.connectionmanager/getinfo", null, "request");
@@ -642,15 +742,25 @@ public final class WebOsClient {
         fgSubId = sendRequest("ssap://com.webos.applicationManager/getForegroundAppInfo", null, "subscribe");
         chSubId = sendRequest("ssap://tv/getCurrentChannel", null, "subscribe");
         pgmSubId = sendRequest("ssap://tv/getChannelCurrentProgramInfo", null, "subscribe");
+        chListReqId = sendRequest("ssap://tv/getChannelList", null, "request");
 
         final AppItem toLaunch = pendingLaunchItem;
+        final EpgChannel toChannel = pendingChannel;
         if (toLaunch != null && System.currentTimeMillis() < pendingLaunchExpiry) {
             pendingLaunchItem = null;
+            pendingChannel = null;
             mainHandler.postDelayed(() -> {
                 if (state == State.CONNECTED) launch(toLaunch);
             }, 450);
+        } else if (toChannel != null && System.currentTimeMillis() < pendingLaunchExpiry) {
+            pendingChannel = null;
+            pendingLaunchItem = null;
+            mainHandler.postDelayed(() -> {
+                if (state == State.CONNECTED) openChannel(toChannel);
+            }, 650);
         } else {
             pendingLaunchItem = null;
+            pendingChannel = null;
         }
     }
 
@@ -767,7 +877,9 @@ public final class WebOsClient {
     private void finishPowerOff() {
         wolRetries = 0;
         pendingLaunchItem = null;
+        pendingChannel = null;
         lastLaunchedItem = null;
+        pgmListReqIds.clear();
         mainHandler.removeCallbacksAndMessages(null);
         closeSockets();
         setState(State.DISCONNECTED, "TV off");
@@ -784,7 +896,11 @@ public final class WebOsClient {
         userDisconnected = false;
         wolRetries = 5;
         AppItem target = pendingLaunchItem;
-        setState(State.CONNECTING, target != null ? ("Waking TV for " + target.label + "...") : "Waking TV...");
+        EpgChannel chTarget = pendingChannel;
+        String wakeMsg = "Waking TV...";
+        if (target != null) wakeMsg = "Waking TV for " + target.label + "...";
+        else if (chTarget != null) wakeMsg = "Waking TV for " + (chTarget.name.isEmpty() ? ("CH " + chTarget.number) : chTarget.name) + "...";
+        setState(State.CONNECTING, wakeMsg);
         new Thread(() -> {
             SsdpDiscovery.sendWol(mac, ip);
             try { Thread.sleep(1800); } catch (InterruptedException ignored) {}
@@ -796,6 +912,7 @@ public final class WebOsClient {
 
     public void launch(AppItem item) {
         if (item == null) return;
+        pendingChannel = null;
         if (state != State.CONNECTED) {
             pendingLaunchItem = item;
             pendingLaunchExpiry = System.currentTimeMillis() + 30000L;
@@ -817,6 +934,221 @@ public final class WebOsClient {
         } catch (Exception ignored) {}
     }
 
+    public List<EpgChannel> getCachedChannelList() {
+        if (!cachedChannelList.isEmpty()) return new ArrayList<>(cachedChannelList);
+        List<EpgChannel> out = new ArrayList<>();
+        String raw = prefs.getString("savedChannelsJson", "");
+        if (raw == null || raw.isEmpty()) return out;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                out.add(new EpgChannel(
+                        o.optString("id"),
+                        o.optString("num"),
+                        o.optString("name"),
+                        o.optString("mode"),
+                        o.optBoolean("hd", false),
+                        o.optString("img")));
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public List<EpgProgram> getCachedPrograms(String channelId) {
+        List<EpgProgram> list = cachedPrograms.get(channelId);
+        return list != null ? new ArrayList<>(list) : null;
+    }
+
+    public void refreshChannelList() {
+        if (state == State.CONNECTED) {
+            chListReqId = sendRequest("ssap://tv/getChannelList", null, "request");
+        } else if (state == State.DISCONNECTED) {
+            connect();
+        }
+    }
+
+    public void loadChannelPrograms(String channelId) {
+        if (channelId == null || channelId.isEmpty()) return;
+        if (state != State.CONNECTED) {
+            List<EpgProgram> cached = cachedPrograms.get(channelId);
+            final List<EpgProgram> res = cached != null ? new ArrayList<>(cached) : Collections.emptyList();
+            mainHandler.post(() -> cb.onChannelProgramsLoaded(channelId, res));
+            return;
+        }
+        try {
+            String reqId = sendRequest("ssap://tv/getChannelProgramInfo",
+                    new JSONObject().put("channelId", channelId), "request");
+            if (!reqId.isEmpty()) pgmListReqIds.put(reqId, channelId);
+        } catch (Exception ignored) {}
+    }
+
+    public void openChannel(EpgChannel ch) {
+        if (ch == null) return;
+        pendingLaunchItem = null;
+        if (state != State.CONNECTED) {
+            pendingChannel = ch;
+            pendingLaunchExpiry = System.currentTimeMillis() + 30000L;
+            if (state == State.DISCONNECTED || state == State.DISCOVERING) {
+                wakeOnLan();
+            } else {
+                String label = ch.name.isEmpty() ? ("CH " + ch.number) : ch.name;
+                cb.onToast("Tuning " + label + " once connected...");
+            }
+            return;
+        }
+        pendingChannel = null;
+        try {
+            JSONObject payload = new JSONObject();
+            if (!ch.channelId.isEmpty()) payload.put("channelId", ch.channelId);
+            if (!ch.number.isEmpty()) payload.put("channelNumber", ch.number);
+            openChReqId = sendRequest("ssap://tv/openChannel", payload, "request");
+
+            // Optimistic card update until TV subscription confirms
+            curChId = ch.channelId;
+            curChNum = ch.number;
+            curChName = ch.name;
+            if (!ch.imgUrl.isEmpty()) curChImg = ch.imgUrl;
+            curShow = "";
+            currentAppId = "com.webos.app.livetv";
+            saveLastChannel();
+            publishChannel();
+        } catch (Exception ignored) {}
+    }
+
+    private void parseAndPublishChannelList(JSONArray arr) {
+        List<EpgChannel> parsed = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            if (o.optBoolean("Invisible", false) || o.optBoolean("Radio", false)) continue;
+            String id = o.optString("channelId", "").trim();
+            String num = o.optString("channelNumber", "").trim();
+            String name = o.optString("channelName", "").trim();
+            if (id.isEmpty() || (num.isEmpty() && name.isEmpty())) continue;
+            String mode = o.optString("channelMode", "").trim();
+            boolean hd = o.optBoolean("HDTV", false) || name.toUpperCase().contains(" HD");
+            String img = o.optString("imgUrl", o.optString("channelLogo", "")).trim();
+            parsed.add(new EpgChannel(id, num, name, mode, hd, img));
+        }
+        Collections.sort(parsed, (a, b) -> {
+            double na = parseChNumKey(a.number);
+            double nb = parseChNumKey(b.number);
+            int cmp = Double.compare(na, nb);
+            return cmp != 0 ? cmp : a.name.compareToIgnoreCase(b.name);
+        });
+        cachedChannelList.clear();
+        cachedChannelList.addAll(parsed);
+        saveChannelsCache(parsed);
+        final List<EpgChannel> out = new ArrayList<>(parsed);
+        mainHandler.post(() -> cb.onChannelListLoaded(out));
+    }
+
+    private void saveChannelsCache(List<EpgChannel> list) {
+        if (list.isEmpty()) return;
+        JSONArray arr = new JSONArray();
+        try {
+            for (EpgChannel ch : list) {
+                arr.put(new JSONObject()
+                        .put("id", ch.channelId)
+                        .put("num", ch.number)
+                        .put("name", ch.name)
+                        .put("mode", ch.mode)
+                        .put("hd", ch.isHd)
+                        .put("img", ch.imgUrl));
+            }
+            prefs.edit().putString("savedChannelsJson", arr.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private void parseAndPublishPrograms(String channelId, JSONObject payload) {
+        List<EpgProgram> list = new ArrayList<>();
+        if (payload != null) {
+            JSONArray arr = payload.optJSONArray("programList");
+            if (arr == null) arr = payload.optJSONArray("programs");
+            long now = System.currentTimeMillis();
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    String title = o.optString("programName", o.optString("title", "")).trim();
+                    if (title.isEmpty()) continue;
+                    String desc = o.optString("description", "").trim();
+                    String locStart = o.optString("localStartTime", "");
+                    String locEnd = o.optString("localEndTime", "");
+                    long startMs = !locStart.isEmpty() ? parseWebOsEpochMs(locStart, false)
+                            : parseWebOsEpochMs(o.optString("startTime", ""), true);
+                    long endMs = !locEnd.isEmpty() ? parseWebOsEpochMs(locEnd, false)
+                            : parseWebOsEpochMs(o.optString("endTime", ""), true);
+                    if (startMs > 0 && endMs > 0 && endMs <= startMs) {
+                        endMs += 24L * 3600L * 1000L;
+                    }
+                    String startStr = !locStart.isEmpty() ? formatWebOsTime(locStart) : formatEpochHhMm(startMs);
+                    String endStr = !locEnd.isEmpty() ? formatWebOsTime(locEnd) : formatEpochHhMm(endMs);
+                    if (endMs > 0 && endMs < now - 60000L) continue;
+                    boolean live = startMs > 0 && endMs > startMs && now >= startMs && now < endMs;
+                    list.add(new EpgProgram(title, desc, startStr, endStr, startMs, endMs, live));
+                }
+            } else {
+                String pName = payload.optString("programName", "").trim();
+                if (!pName.isEmpty()) {
+                    String locStart = payload.optString("localStartTime", "");
+                    String locEnd = payload.optString("localEndTime", "");
+                    long sMs = !locStart.isEmpty() ? parseWebOsEpochMs(locStart, false)
+                            : parseWebOsEpochMs(payload.optString("startTime", ""), true);
+                    long eMs = !locEnd.isEmpty() ? parseWebOsEpochMs(locEnd, false)
+                            : parseWebOsEpochMs(payload.optString("endTime", ""), true);
+                    list.add(new EpgProgram(pName, payload.optString("description", "").trim(),
+                            !locStart.isEmpty() ? formatWebOsTime(locStart) : formatEpochHhMm(sMs),
+                            !locEnd.isEmpty() ? formatWebOsTime(locEnd) : formatEpochHhMm(eMs),
+                            sMs, eMs, true));
+                }
+            }
+        }
+        Log.d("LGRemote", "EPG " + channelId + " parsed programs=" + list.size());
+        cachedPrograms.put(channelId, list);
+        final List<EpgProgram> copy = new ArrayList<>(list);
+        mainHandler.post(() -> cb.onChannelProgramsLoaded(channelId, copy));
+    }
+
+    private static double parseChNumKey(String num) {
+        if (num == null || num.isEmpty()) return 999999d;
+        try {
+            return Double.parseDouble(num.replace('-', '.').replace('_', '.').replaceAll("[^0-9.]", ""));
+        } catch (Exception e) {
+            return 999999d;
+        }
+    }
+
+    private static long parseWebOsEpochMs(String raw, boolean utc) {
+        if (raw == null || raw.isEmpty()) return -1L;
+        String[] parts = raw.split(",");
+        if (parts.length < 5) return -1L;
+        try {
+            int y = Integer.parseInt(parts[0].trim());
+            int m = Integer.parseInt(parts[1].trim());
+            int d = Integer.parseInt(parts[2].trim());
+            int h = Integer.parseInt(parts[3].trim());
+            int min = Integer.parseInt(parts[4].trim());
+            int sec = parts.length >= 6 ? Integer.parseInt(parts[5].trim()) : 0;
+            Calendar cal = utc ? Calendar.getInstance(TimeZone.getTimeZone("UTC")) : Calendar.getInstance();
+            cal.set(y, m - 1, d, h, min, sec);
+            cal.set(Calendar.MILLISECOND, 0);
+            return cal.getTimeInMillis();
+        } catch (Exception e) {
+            return -1L;
+        }
+    }
+
+    private static String formatEpochHhMm(long ms) {
+        if (ms <= 0) return "";
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(ms);
+        return String.format(Locale.US, "%02d:%02d",
+                c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE));
+    }
+
     public void insertText(String text) {
         try {
             sendRequest("ssap://com.webos.service.ime/insertText",
@@ -829,6 +1161,16 @@ public final class WebOsClient {
             sendRequest("ssap://com.webos.service.ime/deleteCharacters",
                     new JSONObject().put("count", 1), "request");
         } catch (Exception ignored) {}
+    }
+
+    public void refreshChannel() {
+        if (state == State.CONNECTED) {
+            fgSubId = sendRequest("ssap://com.webos.applicationManager/getForegroundAppInfo", null, "subscribe");
+            chSubId = sendRequest("ssap://tv/getCurrentChannel", null, "subscribe");
+            pgmSubId = sendRequest("ssap://tv/getChannelCurrentProgramInfo", null, "subscribe");
+        } else if (state == State.DISCONNECTED) {
+            connect();
+        }
     }
 
     public void enterText() {
