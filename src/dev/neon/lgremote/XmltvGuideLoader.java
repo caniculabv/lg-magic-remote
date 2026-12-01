@@ -278,12 +278,15 @@ public final class XmltvGuideLoader {
                     if (dest.exists()) dest.delete();
                     tmp.renameTo(dest);
                     Log.d(TAG, "Downloaded " + dest.getName() + " (" + dest.length() + " B)");
+                } else if (tmp.exists()) {
+                    tmp.delete();
                 }
             }
         } catch (Exception e) {
             Log.d(TAG, "Download error " + urlStr + ": " + e);
             if (tmp.exists()) tmp.delete();
         } finally {
+            if (tmp.exists()) tmp.delete();
             if (conn != null) conn.disconnect();
         }
     }
@@ -384,6 +387,7 @@ public final class XmltvGuideLoader {
             }
         } catch (Exception e) {
             Log.d(TAG, "XMLTV parse error " + gzFile.getName() + ": " + e);
+            if (gzFile.exists()) gzFile.delete();
         }
     }
 

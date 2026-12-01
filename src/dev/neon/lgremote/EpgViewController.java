@@ -638,11 +638,11 @@ public final class EpgViewController {
         } else if (tv.getState() == WebOsClient.State.CONNECTED) {
             loadingPrograms = true;
             renderProgramSchedule(ch, null);
+            tv.loadChannelPrograms(ch.channelId);
         } else {
             loadingPrograms = false;
             renderProgramSchedule(ch, null);
         }
-        tv.loadChannelPrograms(ch.channelId);
     }
 
     private void updateWatchButtonLabel() {

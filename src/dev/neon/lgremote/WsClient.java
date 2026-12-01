@@ -15,6 +15,7 @@ import java.security.cert.X509Certificate;
 import java.util.Base64;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
@@ -58,6 +59,9 @@ public final class WsClient {
         try {
             boolean tls = "wss".equalsIgnoreCase(uri.getScheme());
             String host = uri.getHost();
+            if (host == null || host.isEmpty()) {
+                throw new IOException("Invalid WebSocket host");
+            }
             int port = uri.getPort() > 0 ? uri.getPort() : (tls ? 3001 : 3000);
             String path = uri.getRawPath();
             if (path == null || path.isEmpty()) path = "/";
@@ -186,14 +190,18 @@ public final class WsClient {
 
     private void sendFrameAsync(int opcode, byte[] payload) {
         if (writer.isShutdown()) return;
-        writer.execute(() -> {
-            try {
-                sendFrame(opcode, payload);
-            } catch (Exception e) {
-                Log.d(TAG, "WS send failed " + uri + ": " + e);
-                closeQuietly(e.getMessage());
-            }
-        });
+        try {
+            writer.execute(() -> {
+                try {
+                    sendFrame(opcode, payload);
+                } catch (Exception e) {
+                    if (!closedByClient) {
+                        Log.d(TAG, "WS send failed " + uri + ": " + e);
+                        closeQuietly(e.getMessage());
+                    }
+                }
+            });
+        } catch (RejectedExecutionException ignored) {}
     }
 
     private void sendFrame(int opcode, byte[] payload) throws IOException {
@@ -229,7 +237,6 @@ public final class WsClient {
 
     public void close() {
         closedByClient = true;
-        if (open) sendFrameAsync(0x8, new byte[0]);
         closeQuietly("client closed");
     }
 

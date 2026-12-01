@@ -110,6 +110,8 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     private View remotePage;
     private EpgViewController epgController;
     private boolean epgOpen = false;
+    private boolean padMode = false;
+    private boolean wasConnectedBeforeConfig = false;
 
     private static boolean initialConnectDone = false;
     private boolean updatingIme = false;
@@ -176,10 +178,26 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         xmltvLoader.loadAsync(false, count -> {
             if (epgController != null) epgController.onXmltvUpdated();
         });
-        if (!initialConnectDone) {
+        if (savedInstanceState != null) {
+            if (savedInstanceState.getBoolean("padMode", false)) setPadMode(true);
+            if (savedInstanceState.getBoolean("kbOpen", false)) keyboardBar.setVisibility(View.VISIBLE);
+            if (savedInstanceState.getBoolean("epgOpen", false)) setEpgPageOpen(true);
+        }
+        boolean resumeFromConfig = savedInstanceState != null && savedInstanceState.getBoolean("wasConnected", false);
+        if (!initialConnectDone || resumeFromConfig) {
             initialConnectDone = true;
             tv.connect();
         }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean("epgOpen", epgOpen);
+        outState.putBoolean("padMode", padMode);
+        outState.putBoolean("kbOpen", keyboardBar != null && keyboardBar.getVisibility() == View.VISIBLE);
+        boolean active = wasConnectedBeforeConfig || (tv != null && tv.getState() != WebOsClient.State.DISCONNECTED);
+        outState.putBoolean("wasConnected", isChangingConfigurations() && active);
     }
 
     private void applySystemBarAppearance() {
@@ -209,6 +227,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
 
     @Override
     protected void onStop() {
+        wasConnectedBeforeConfig = isChangingConfigurations() && tv != null && tv.getState() != WebOsClient.State.DISCONNECTED;
         if (epgController != null) epgController.onPause();
         if (chShowView != null) chShowView.setSelected(false);
         if (tv != null && tv.getState() != WebOsClient.State.DISCONNECTED) {
@@ -831,9 +850,14 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                     moved = false;
                     scrollAccum = 0;
                     return true;
-                } else if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP) {
+                } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
                     lastX = e.getX();
                     lastY = e.getY();
+                    return true;
+                } else if (action == MotionEvent.ACTION_POINTER_UP) {
+                    int remIdx = (e.getActionIndex() == 0 && e.getPointerCount() > 1) ? 1 : 0;
+                    lastX = e.getX(remIdx);
+                    lastY = e.getY(remIdx);
                     return true;
                 } else if (action == MotionEvent.ACTION_MOVE) {
                     float dx = e.getX() - lastX;
@@ -867,6 +891,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     }
 
     private void setPadMode(boolean pad) {
+        padMode = pad;
         dpadView.setVisibility(pad ? View.GONE : View.VISIBLE);
         touchpadView.setVisibility(pad ? View.VISIBLE : View.GONE);
         styleModeTab(modeDpadBtn, !pad);

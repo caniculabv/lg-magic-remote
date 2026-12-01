@@ -15,6 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -152,10 +153,10 @@ public final class WebOsClient {
 
     private final List<AppItem> cachedApps = new ArrayList<>();
     private final List<AppItem> cachedInputs = new ArrayList<>();
-    private final List<EpgChannel> cachedChannelList = new ArrayList<>();
-    private final Map<String, String> pgmListReqIds = new HashMap<>();
-    private final Set<String> imeReqIds = new HashSet<>();
-    private final Map<String, List<EpgProgram>> cachedPrograms = new HashMap<>();
+    private volatile List<EpgChannel> cachedChannelList = Collections.emptyList();
+    private final Map<String, String> pgmListReqIds = new ConcurrentHashMap<>();
+    private final Set<String> imeReqIds = ConcurrentHashMap.newKeySet();
+    private final Map<String, List<EpgProgram>> cachedPrograms = new ConcurrentHashMap<>();
 
     public WebOsClient(Context ctx, Callback cb) {
         this.ctx = ctx.getApplicationContext();
@@ -295,51 +296,66 @@ public final class WebOsClient {
     }
 
     private void connectToIp(String ip, boolean useTls, boolean isFallbackPort) {
+        if (userDisconnected) return;
+        String cleanIp = ip != null ? ip.trim() : "";
+        if (cleanIp.isEmpty() || cleanIp.contains(" ")) {
+            setState(State.DISCONNECTED, "Invalid TV IP");
+            return;
+        }
         closeSockets();
-        setState(State.CONNECTING, "Connecting to " + ip + "...");
-        String url = (useTls ? "wss://" : "ws://") + ip + ":" + (useTls ? 3001 : 3000);
+        setState(State.CONNECTING, "Connecting to " + cleanIp + "...");
+        String url = (useTls ? "wss://" : "ws://") + cleanIp + ":" + (useTls ? 3001 : 3000);
         final WsClient[] ref = new WsClient[1];
-        ref[0] = new WsClient(url, new WsClient.Listener() {
-            @Override
-            public void onOpen() {
-                if (ssapWs != ref[0]) return;
-                prefs.edit().putBoolean("useTls", useTls).apply();
-                sendRegister();
-            }
+        try {
+            ref[0] = new WsClient(url, new WsClient.Listener() {
+                @Override
+                public void onOpen() {
+                    if (ssapWs != ref[0]) return;
+                    prefs.edit().putBoolean("useTls", useTls).apply();
+                    sendRegister();
+                }
 
-            @Override
-            public void onMessage(String text) {
-                if (ssapWs != ref[0]) return;
-                handleSsapMessage(text);
-            }
+                @Override
+                public void onMessage(String text) {
+                    if (ssapWs != ref[0]) return;
+                    handleSsapMessage(text);
+                }
 
-            @Override
-            public void onClosed(String reason) {
-                if (userDisconnected || ssapWs != ref[0]) return;
-                if (state == State.CONNECTING && !isFallbackPort) {
-                    mainHandler.post(() -> connectToIp(ip, !useTls, true));
-                    return;
-                }
-                if (state == State.CONNECTING && wolRetries > 0) {
-                    wolRetries--;
-                    mainHandler.postDelayed(() -> {
-                        if (!userDisconnected) connectToIp(ip, prefs.getBoolean("useTls", false), false);
-                    }, 1500);
-                    return;
-                }
-                if ((state == State.CONNECTING || state == State.PAIRING) && !autoDiscoverAttempted) {
-                    autoDiscoverAttempted = true;
-                    mainHandler.post(() -> discoverAndConnect(false));
-                    return;
-                }
-                mainHandler.post(() -> {
-                    if (ssapWs == ref[0]) {
-                        closePointer();
-                        setState(State.DISCONNECTED, "Disconnected");
+                @Override
+                public void onClosed(String reason) {
+                    if (userDisconnected || ssapWs != ref[0]) return;
+                    if (state == State.CONNECTING && !isFallbackPort) {
+                        mainHandler.post(() -> {
+                            if (!userDisconnected) connectToIp(cleanIp, !useTls, true);
+                        });
+                        return;
                     }
-                });
-            }
-        });
+                    if (state == State.CONNECTING && wolRetries > 0) {
+                        wolRetries--;
+                        mainHandler.postDelayed(() -> {
+                            if (!userDisconnected) connectToIp(cleanIp, prefs.getBoolean("useTls", false), false);
+                        }, 1500);
+                        return;
+                    }
+                    if ((state == State.CONNECTING || state == State.PAIRING) && !autoDiscoverAttempted) {
+                        autoDiscoverAttempted = true;
+                        mainHandler.post(() -> {
+                            if (!userDisconnected) discoverAndConnect(false);
+                        });
+                        return;
+                    }
+                    mainHandler.post(() -> {
+                        if (ssapWs == ref[0]) {
+                            closePointer();
+                            setState(State.DISCONNECTED, "Disconnected");
+                        }
+                    });
+                }
+            });
+        } catch (IllegalArgumentException e) {
+            setState(State.DISCONNECTED, "Invalid TV IP");
+            return;
+        }
         ssapWs = ref[0];
         ssapWs.connect(2200);
     }
@@ -936,6 +952,7 @@ public final class WebOsClient {
         String mac = getSavedMac();
         if (mac.isEmpty()) {
             pendingLaunchItem = null;
+            pendingChannel = null;
             cb.onToast("Pair TV once while on (or set MAC in Settings) for Wake-on-LAN");
             return;
         }
@@ -960,6 +977,7 @@ public final class WebOsClient {
     public void launch(AppItem item) {
         if (item == null) return;
         pendingChannel = null;
+        retryAfterLiveTv = false;
         if (state != State.CONNECTED) {
             pendingLaunchItem = item;
             pendingLaunchExpiry = System.currentTimeMillis() + 30000L;
@@ -982,7 +1000,8 @@ public final class WebOsClient {
     }
 
     public List<EpgChannel> getCachedChannelList() {
-        if (!cachedChannelList.isEmpty()) return new ArrayList<>(cachedChannelList);
+        List<EpgChannel> current = this.cachedChannelList;
+        if (!current.isEmpty()) return new ArrayList<>(current);
         List<EpgChannel> out = new ArrayList<>();
         String raw = prefs.getString("savedChannelsJson", "");
         if (raw == null || raw.isEmpty()) return out;
@@ -1033,6 +1052,7 @@ public final class WebOsClient {
 
     public void openChannel(EpgChannel ch) {
         if (ch == null) return;
+        ch = resolveRealChannel(ch);
         pendingLaunchItem = null;
         if (state != State.CONNECTED) {
             pendingChannel = ch;
@@ -1048,8 +1068,12 @@ public final class WebOsClient {
         pendingChannel = null;
         try {
             JSONObject payload = new JSONObject();
-            if (!ch.channelId.isEmpty()) payload.put("channelId", ch.channelId);
-            if (!ch.number.isEmpty()) payload.put("channelNumber", ch.number);
+            if (!ch.channelId.isEmpty() && !ch.channelId.contains(".")) payload.put("channelId", ch.channelId);
+            if (!ch.number.isEmpty() && !ch.channelId.contains(".")) payload.put("channelNumber", ch.number);
+            if (payload.length() == 0) {
+                launch(new AppItem("com.webos.app.livetv", "Live TV", false));
+                return;
+            }
             openChReqId = sendRequest("ssap://tv/openChannel", payload, "request");
 
             // Optimistic card update until TV subscription confirms
@@ -1062,6 +1086,23 @@ public final class WebOsClient {
             saveLastChannel();
             publishChannel();
         } catch (Exception ignored) {}
+    }
+
+    private EpgChannel resolveRealChannel(EpgChannel target) {
+        List<EpgChannel> list = getCachedChannelList();
+        if (list.isEmpty()) return target;
+        for (EpgChannel real : list) {
+            if (!target.channelId.isEmpty() && target.channelId.equals(real.channelId)) return real;
+        }
+        String normTarget = ChannelAliases.normalize(ChannelAliases.stripSuffix(target.name));
+        if (!normTarget.isEmpty()) {
+            for (EpgChannel real : list) {
+                if (normTarget.equals(ChannelAliases.normalize(ChannelAliases.stripSuffix(real.name)))) {
+                    return real;
+                }
+            }
+        }
+        return target;
     }
 
     private void parseAndPublishChannelList(JSONArray arr) {
@@ -1085,10 +1126,10 @@ public final class WebOsClient {
             int cmp = Double.compare(na, nb);
             return cmp != 0 ? cmp : a.name.compareToIgnoreCase(b.name);
         });
-        cachedChannelList.clear();
-        cachedChannelList.addAll(parsed);
-        saveChannelsCache(parsed);
-        final List<EpgChannel> out = new ArrayList<>(parsed);
+        List<EpgChannel> snapshot = Collections.unmodifiableList(new ArrayList<>(parsed));
+        this.cachedChannelList = snapshot;
+        saveChannelsCache(snapshot);
+        final List<EpgChannel> out = new ArrayList<>(snapshot);
         mainHandler.post(() -> cb.onChannelListLoaded(out));
     }
 
