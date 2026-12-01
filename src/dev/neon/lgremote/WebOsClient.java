@@ -107,6 +107,8 @@ public final class WebOsClient {
         void onChannelListLoaded(List<EpgChannel> channels);
         void onChannelProgramsLoaded(String channelId, List<EpgProgram> programs);
         void onTvListDiscovered(List<SsdpDiscovery.TvInfo> tvs);
+        void onTvKeyboardFocusChanged(boolean focused);
+        void onMediaModesChanged(String pictureMode, String soundOutput);
         void onToast(String msg);
     }
 
@@ -142,11 +144,20 @@ public final class WebOsClient {
     private String enterReqId;
     private String powerOffReqId;
     private String launchReqId;
+    private String picSubId;
+    private String picSetReqId;
+    private String soundOutSubId;
+    private String soundSetReqId;
+    private int soundSetStage = 0;
+    private String pendingSoundOutput = "";
+    private volatile String currentPictureMode = "";
+    private volatile String currentSoundOutput = "";
     private volatile String pendingButton;
     private volatile AppItem pendingLaunchItem;
     private volatile EpgChannel pendingChannel;
     private volatile EpgChannel lastOpenedAttempt;
     private volatile boolean retryAfterLiveTv = false;
+    private volatile boolean pendingWakeAttempted = false;
     private volatile long pendingLaunchExpiry;
     private volatile AppItem lastLaunchedItem;
     private volatile int wolRetries = 0;
@@ -183,6 +194,9 @@ public final class WebOsClient {
     public String getCurChannelId() { return curChId; }
     public String getCurChannelNumber() { return curChNum; }
     public String getCurChannelName() { return curChName; }
+    public String getCurrentAppId() { return currentAppId; }
+    public String getPictureMode() { return currentPictureMode; }
+    public String getSoundOutput() { return currentSoundOutput; }
 
     public ChannelInfo getLastChannel() {
         return new ChannelInfo(
@@ -233,10 +247,11 @@ public final class WebOsClient {
     public void disconnect() {
         userDisconnected = true;
         wolRetries = 0;
+        pendingWakeAttempted = false;
         pendingLaunchItem = null;
         pendingChannel = null;
         lastLaunchedItem = null;
-        tvImeFocused = false;
+        updateTvImeFocus(false);
         pgmListReqIds.clear();
         imeReqIds.clear();
         mainHandler.removeCallbacksAndMessages(null);
@@ -266,7 +281,9 @@ public final class WebOsClient {
             List<SsdpDiscovery.TvInfo> tvs = SsdpDiscovery.discover(ctx, 2300);
             if (tvs.isEmpty()) {
                 mainHandler.post(() -> {
-                    if (!userDisconnected) setState(State.DISCONNECTED, "TV offline or not found");
+                    if (!userDisconnected && !tryWakeForPendingTarget()) {
+                        setState(State.DISCONNECTED, "TV offline or not found");
+                    }
                 });
                 return;
             }
@@ -274,9 +291,9 @@ public final class WebOsClient {
             String savedName = prefs.getString("name", "");
             SsdpDiscovery.TvInfo match = null;
             for (SsdpDiscovery.TvInfo tv : tvs) {
-                if (!savedUdn.isEmpty() && savedUdn.equals(tv.udn)) { match = tv; break; }
+                if (!savedUdn.isEmpty() && savedUdn.equalsIgnoreCase(tv.udn)) { match = tv; break; }
             }
-            if (match == null && !savedName.isEmpty()) {
+            if (match == null && !savedName.isEmpty() && !savedName.startsWith("LG TV (")) {
                 for (SsdpDiscovery.TvInfo tv : tvs) {
                     if (savedName.equalsIgnoreCase(tv.name)) { match = tv; break; }
                 }
@@ -289,15 +306,15 @@ public final class WebOsClient {
                 if (userDisconnected) return;
                 if (chosen != null) {
                     String oldIp = getSavedIp();
-                    prefs.edit()
+                    SharedPreferences.Editor ed = prefs.edit()
                             .putString("ip", chosen.ip)
-                            .putString("udn", chosen.udn)
-                            .putString("name", chosen.name)
-                            .apply();
+                            .putString("name", chosen.name);
+                    if (!chosen.udn.isEmpty()) ed.putString("udn", chosen.udn);
+                    ed.apply();
                     if (!oldIp.isEmpty() && !oldIp.equals(chosen.ip)) {
                         cb.onToast("Auto-fixed TV IP: " + chosen.ip);
                     }
-                    connectToIp(chosen.ip, false, false);
+                    connectToIp(chosen.ip, prefs.getBoolean("useTls", false), false);
                 } else {
                     cb.onTvListDiscovered(tvs);
                     setState(State.DISCONNECTED, "Select your TV");
@@ -335,7 +352,8 @@ public final class WebOsClient {
                 @Override
                 public void onClosed(String reason) {
                     if (userDisconnected || ssapWs != ref[0]) return;
-                    if (state == State.CONNECTING && !isFallbackPort) {
+                    boolean unreachable = isHostUnreachable(reason);
+                    if (state == State.CONNECTING && !isFallbackPort && (!unreachable || autoDiscoverAttempted)) {
                         mainHandler.post(() -> {
                             if (!userDisconnected) connectToIp(cleanIp, !useTls, true);
                         });
@@ -348,7 +366,8 @@ public final class WebOsClient {
                         }, 1500);
                         return;
                     }
-                    if ((state == State.CONNECTING || state == State.PAIRING) && !autoDiscoverAttempted) {
+                    if ((state == State.CONNECTING || state == State.PAIRING || state == State.CONNECTED)
+                            && !autoDiscoverAttempted) {
                         autoDiscoverAttempted = true;
                         mainHandler.post(() -> {
                             if (!userDisconnected) discoverAndConnect(false);
@@ -358,7 +377,10 @@ public final class WebOsClient {
                     mainHandler.post(() -> {
                         if (ssapWs == ref[0]) {
                             closePointer();
-                            setState(State.DISCONNECTED, "Disconnected");
+                            updateTvImeFocus(false);
+                            if (!tryWakeForPendingTarget()) {
+                                setState(State.DISCONNECTED, "Disconnected");
+                            }
                         }
                     });
                 }
@@ -369,6 +391,45 @@ public final class WebOsClient {
         }
         ssapWs = ref[0];
         ssapWs.connect(2200);
+    }
+
+    private boolean tryWakeForPendingTarget() {
+        if (userDisconnected || pendingWakeAttempted || getSavedMac().isEmpty()) return false;
+        boolean hasTarget = (pendingLaunchItem != null || pendingChannel != null)
+                && System.currentTimeMillis() < pendingLaunchExpiry;
+        if (!hasTarget) return false;
+        pendingWakeAttempted = true;
+        wakeOnLan();
+        return true;
+    }
+
+    private static boolean isHostUnreachable(String reason) {
+        if (reason == null) return false;
+        String lower = reason.toLowerCase(Locale.US);
+        return lower.contains("timed out") || lower.contains("timeout")
+                || lower.contains("unreachable") || lower.contains("no route");
+    }
+
+    private void hydrateTvIdentityAsync(final String expectedIp) {
+        if (expectedIp == null || expectedIp.isEmpty()) return;
+        new Thread(() -> {
+            List<SsdpDiscovery.TvInfo> tvs = SsdpDiscovery.discover(ctx, 1400);
+            for (SsdpDiscovery.TvInfo info : tvs) {
+                if (expectedIp.equals(info.ip)) {
+                    mainHandler.post(() -> {
+                        if (!expectedIp.equals(getSavedIp())) return;
+                        SharedPreferences.Editor ed = prefs.edit();
+                        if (!info.udn.isEmpty()) ed.putString("udn", info.udn);
+                        if (!info.name.isEmpty() && !info.name.startsWith("LG TV (")) {
+                            ed.putString("name", info.name);
+                            if (state == State.CONNECTED) setState(State.CONNECTED, info.name);
+                        }
+                        ed.apply();
+                    });
+                    return;
+                }
+            }
+        }, "ssdp-hydrate").start();
     }
 
     private void closeSockets() {
@@ -407,7 +468,8 @@ public final class WebOsClient {
                 "READ_TV_CHANNEL_LIST", "WRITE_NOTIFICATION_TOAST",
                 "READ_CURRENT_CHANNEL", "READ_UPDATE_INFO",
                 "UPDATE_FROM_REMOTE_APP", "READ_LGE_TV_INPUT_EVENTS",
-                "CONTROL_AUDIO", "CONTROL_DISPLAY", "CONTROL_USER_INFO", "READ_USER_INFO"
+                "CONTROL_AUDIO", "CONTROL_DISPLAY", "CONTROL_USER_INFO", "READ_USER_INFO",
+                "WRITE_SETTINGS"
             });
             JSONObject manifest = new JSONObject()
                     .put("manifestVersion", 1)
@@ -638,13 +700,64 @@ public final class WebOsClient {
                 }
             } else if (id.equals(imeSubId) && payload != null) {
                 JSONObject w = payload.optJSONObject("currentWidget");
+                if (w == null) w = payload.optJSONObject("focusChanged");
                 if (w != null) {
-                    tvImeFocused = w.optBoolean("focus", false);
+                    updateTvImeFocus(w.optBoolean("focus", false));
+                } else if (payload.has("focus")) {
+                    updateTvImeFocus(payload.optBoolean("focus", false));
                 }
             } else if (id.equals(enterReqId)) {
                 enterReqId = null;
                 if ("error".equals(type)) {
                     sendButton("ENTER");
+                }
+            } else if (id.equals(picSubId) && payload != null) {
+                JSONObject settings = payload.optJSONObject("settings");
+                String pm = settings != null ? settings.optString("pictureMode", "") : "";
+                if (!pm.isEmpty() && !pm.equals(currentPictureMode)) {
+                    currentPictureMode = pm;
+                    notifyMediaModesChanged();
+                }
+            } else if (id.equals(picSetReqId)) {
+                picSetReqId = null;
+                if ("error".equals(type)) {
+                    mainHandler.post(() -> cb.onToast("TV blocked Picture Mode change for this source"));
+                } else {
+                    queryPictureMode();
+                }
+            } else if (id.equals(soundOutSubId) && payload != null) {
+                String out = payload.optString("soundOutput", payload.optString("output", ""));
+                if (!out.isEmpty() && !out.equals(currentSoundOutput)) {
+                    currentSoundOutput = out;
+                    notifyMediaModesChanged();
+                }
+            } else if (id.equals(soundSetReqId)) {
+                if ("error".equals(type)) {
+                    if (soundSetStage == 0) {
+                        soundSetStage = 1;
+                        try {
+                            soundSetReqId = sendRequest("ssap://com.webos.service.apiadapter/audio/changeSoundOutput",
+                                    new JSONObject().put("output", pendingSoundOutput), "request");
+                        } catch (Exception ignored) {}
+                    } else if (soundSetStage == 1) {
+                        soundSetStage = 2;
+                        try {
+                            soundSetReqId = sendRequest("ssap://settings/setSystemSettings",
+                                    new JSONObject().put("category", "sound")
+                                            .put("settings", new JSONObject().put("soundOutput", pendingSoundOutput)),
+                                    "request");
+                        } catch (Exception ignored) {}
+                    } else {
+                        soundSetReqId = null;
+                        mainHandler.post(() -> cb.onToast("Could not switch audio output on TV"));
+                    }
+                } else {
+                    soundSetReqId = null;
+                    if (!pendingSoundOutput.isEmpty()) {
+                        currentSoundOutput = pendingSoundOutput;
+                        notifyMediaModesChanged();
+                    }
+                    volStatusReqId = sendRequest("ssap://audio/getStatus", null, "request");
                 }
             } else if (imeReqIds.remove(id) && "error".equals(type)) {
                 Log.d("LGRemote", "IME error: " + msg);
@@ -813,12 +926,16 @@ public final class WebOsClient {
     }
 
     private void onRegistered() {
+        autoDiscoverAttempted = false;
+        pendingWakeAttempted = false;
         wolRetries = 0;
         channelRetries = 0;
         pgmRetries = 0;
         volume = -1;
         muted = false;
         currentAppId = "";
+        currentPictureMode = "";
+        currentSoundOutput = "";
         curChId = "";
         curChNum = "";
         curChName = "";
@@ -827,6 +944,9 @@ public final class WebOsClient {
         tvImeFocused = false;
         pgmListReqIds.clear();
         imeReqIds.clear();
+        if (prefs.getString("udn", "").isEmpty() || getSavedName().startsWith("LG TV (")) {
+            hydrateTvIdentityAsync(getSavedIp());
+        }
         ptrReqId = sendRequest("ssap://com.webos.service.networkinput/getPointerInputSocket", null, "request");
         volSubId = sendRequest("ssap://audio/getVolume", null, "subscribe");
         volStatusReqId = sendRequest("ssap://audio/getStatus", null, "subscribe");
@@ -838,6 +958,8 @@ public final class WebOsClient {
         pgmSubId = sendRequest("ssap://tv/getChannelCurrentProgramInfo", null, "subscribe");
         chListReqId = sendRequest("ssap://tv/getChannelList", null, "request");
         imeSubId = sendRequest("ssap://com.webos.service.ime/registerRemoteKeyboard", null, "subscribe");
+        queryPictureMode();
+        soundOutSubId = sendRequest("ssap://audio/getSoundOutput", null, "subscribe");
 
         final AppItem toLaunch = pendingLaunchItem;
         final EpgChannel toChannel = pendingChannel;
@@ -964,6 +1086,17 @@ public final class WebOsClient {
         if (src.has("muted")) muted = src.optBoolean("muted", muted);
         else if (src.has("muteStatus")) muted = src.optBoolean("muteStatus", muted);
         else if (src.has("mute")) muted = src.optBoolean("mute", muted);
+        String out = src.optString("soundOutput", payload.optString("soundOutput", ""));
+        if (out.isEmpty()) {
+            if (scenario.contains("ext_speaker_arc") || scenario.contains("_arc")) out = "external_arc";
+            else if (scenario.contains("optical")) out = "external_optical";
+            else if (scenario.contains("bluetooth") || scenario.contains("_bt")) out = "bt_soundbar";
+            else if (scenario.contains("tv_speaker")) out = "tv_speaker";
+        }
+        if (!out.isEmpty() && !out.equals(currentSoundOutput)) {
+            currentSoundOutput = out;
+            notifyMediaModesChanged();
+        }
         final int v = volume;
         final boolean m = muted;
         mainHandler.post(() -> cb.onVolumeChanged(v, m));
@@ -1013,7 +1146,7 @@ public final class WebOsClient {
         pendingLaunchItem = null;
         pendingChannel = null;
         lastLaunchedItem = null;
-        tvImeFocused = false;
+        updateTvImeFocus(false);
         pgmListReqIds.clear();
         imeReqIds.clear();
         mainHandler.removeCallbacksAndMessages(null);
@@ -1052,6 +1185,7 @@ public final class WebOsClient {
         pendingChannel = null;
         retryAfterLiveTv = false;
         if (state != State.CONNECTED) {
+            pendingWakeAttempted = false;
             pendingLaunchItem = item;
             pendingLaunchExpiry = System.currentTimeMillis() + 30000L;
             if (state == State.DISCONNECTED || state == State.DISCOVERING) {
@@ -1310,6 +1444,12 @@ public final class WebOsClient {
                 c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE));
     }
 
+    private void updateTvImeFocus(boolean nextFocused) {
+        if (tvImeFocused == nextFocused) return;
+        tvImeFocused = nextFocused;
+        mainHandler.post(() -> cb.onTvKeyboardFocusChanged(nextFocused));
+    }
+
     public void insertText(String text) {
         insertText(text, false);
     }
@@ -1365,6 +1505,53 @@ public final class WebOsClient {
             return;
         }
         refreshChannel();
+    }
+
+    private void notifyMediaModesChanged() {
+        final String pm = currentPictureMode;
+        final String so = currentSoundOutput;
+        mainHandler.post(() -> cb.onMediaModesChanged(pm, so));
+    }
+
+    private void queryPictureMode() {
+        try {
+            JSONObject payload = new JSONObject()
+                    .put("category", "picture")
+                    .put("keys", new JSONArray(new String[]{"pictureMode"}));
+            picSubId = sendRequest("ssap://settings/getSystemSettings", payload, "subscribe");
+        } catch (Exception ignored) {}
+    }
+
+    public void setPictureMode(String modeKey, String label) {
+        if (modeKey == null || modeKey.isEmpty()) return;
+        if (state != State.CONNECTED) {
+            cb.onToast("Connect to TV to switch Picture Mode");
+            return;
+        }
+        try {
+            JSONObject payload = new JSONObject()
+                    .put("category", "picture")
+                    .put("settings", new JSONObject().put("pictureMode", modeKey));
+            picSetReqId = sendRequest("ssap://settings/setSystemSettings", payload, "request");
+            currentPictureMode = modeKey;
+            notifyMediaModesChanged();
+            cb.onToast("Picture: " + label);
+        } catch (Exception ignored) {}
+    }
+
+    public void setSoundOutput(String outputKey, String label) {
+        if (outputKey == null || outputKey.isEmpty()) return;
+        if (state != State.CONNECTED) {
+            cb.onToast("Connect to TV to switch Audio Output");
+            return;
+        }
+        try {
+            pendingSoundOutput = outputKey;
+            soundSetStage = 0;
+            soundSetReqId = sendRequest("ssap://audio/changeSoundOutput",
+                    new JSONObject().put("output", outputKey), "request");
+            cb.onToast("Sound: " + label);
+        } catch (Exception ignored) {}
     }
 
     public boolean isMediaContext() {

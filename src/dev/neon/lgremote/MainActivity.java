@@ -3,6 +3,8 @@ package dev.neon.lgremote;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -18,8 +20,10 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.SweepGradient;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -44,6 +48,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.ArrayList;
@@ -93,6 +98,29 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     private static final int IC_STOP = 15;
     private static final int IC_REW = 16;
     private static final int IC_FF = 17;
+    private static final int IC_PICTURE = 18;
+    private static final int IC_SOUND = 19;
+
+    private static final String[][] PICTURE_MODES = {
+            {"filmMaker", "Filmmaker Mode", "Filmmaker"},
+            {"cinema", "Cinema", "Cinema"},
+            {"cinemaBright", "Cinema Home", "Cinema Hm"},
+            {"game", "Game Optimizer", "Game Opt."},
+            {"standard", "Standard", "Standard"},
+            {"vivid", "Vivid", "Vivid"},
+            {"eco", "Auto Power Save", "Eco"},
+            {"expert1", "ISF Expert (Bright)", "ISF Bright"},
+            {"expert2", "ISF Expert (Dark)", "ISF Dark"}
+    };
+
+    private static final String[][] SOUND_OUTPUTS = {
+            {"external_arc", "HDMI ARC / eARC", "HDMI ARC"},
+            {"tv_speaker", "TV Speaker", "TV Spk"},
+            {"bt_soundbar", "Bluetooth Audio", "Bluetooth"},
+            {"external_optical", "Optical Out", "Optical"},
+            {"tv_speaker_external_arc", "TV + HDMI ARC", "TV + ARC"},
+            {"lineout", "Audio Line Out", "Line Out"}
+    };
 
     private WebOsClient tv;
     private ChannelLogoLoader logoLoader;
@@ -122,13 +150,18 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     private TextView modeDpadBtn;
     private TextView modePadBtn;
     private LinearLayout appsRow;
-    private LinearLayout inputsRow;
+    private TextView inputSwitchLabel;
+    private TextView picSwitchLabel;
+    private TextView soundSwitchLabel;
+    private final List<WebOsClient.AppItem> cachedInputsList = new ArrayList<>();
     private ImageView epgBtn;
+    private ImageView kbBtn;
     private View remotePage;
     private EpgViewController epgController;
     private boolean epgOpen = false;
     private boolean padMode = false;
     private boolean mediaDeckActive = false;
+    private boolean keyboardAutoShown = false;
     private boolean lastAutoMediaContext = false;
     private boolean wasConnectedBeforeConfig = false;
 
@@ -138,6 +171,13 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     private static final long HW_VOL_REPEAT_MS = 90L;
     private long lastHwVolStepAtMs = 0L;
     private int hwVolConsumedMask = 0;
+
+    private static final String ACTION_LAUNCH_TV_APP = "dev.neon.lgremote.ACTION_LAUNCH_TV_APP";
+    private static final String EXTRA_APP_ID = "app_id";
+    private static final String EXTRA_APP_LABEL = "app_label";
+    private static final String EXTRA_APP_INPUT = "app_input";
+    private List<WebOsClient.AppItem> shortcutApps = new ArrayList<>();
+    private String lastShortcutSig = "";
 
     private void initTheme() {
         int nightMask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
@@ -203,7 +243,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         if (savedInstanceState != null) {
             if (savedInstanceState.getBoolean("padMode", false)) setPadMode(true);
             if (savedInstanceState.getBoolean("mediaDeckActive", false)) setMediaDeckActive(true);
-            if (savedInstanceState.getBoolean("kbOpen", false)) keyboardBar.setVisibility(View.VISIBLE);
+            if (savedInstanceState.getBoolean("kbOpen", false)) setKeyboardVisible(true, false);
             if (savedInstanceState.getBoolean("epgOpen", false)) setEpgPageOpen(true);
         }
         boolean resumeFromConfig = savedInstanceState != null && savedInstanceState.getBoolean("wasConnected", false);
@@ -211,6 +251,32 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             initialConnectDone = true;
             tv.connect();
         }
+        if (savedInstanceState == null) {
+            handleLaunchShortcutIntent(getIntent());
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleLaunchShortcutIntent(intent);
+    }
+
+    private boolean handleLaunchShortcutIntent(Intent intent) {
+        if (intent == null || !ACTION_LAUNCH_TV_APP.equals(intent.getAction())) return false;
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return false;
+        String appId = intent.getStringExtra(EXTRA_APP_ID);
+        if (appId == null || appId.isEmpty()) return false;
+        String appLabel = intent.getStringExtra(EXTRA_APP_LABEL);
+        boolean isInput = intent.getBooleanExtra(EXTRA_APP_INPUT, false);
+        intent.removeExtra(EXTRA_APP_ID);
+        intent.removeExtra(EXTRA_APP_LABEL);
+        intent.removeExtra(EXTRA_APP_INPUT);
+        if (epgOpen) setEpgPageOpen(false);
+        String label = (appLabel != null && !appLabel.isEmpty()) ? appLabel : appId;
+        tv.launch(new WebOsClient.AppItem(appId, label, isInput));
+        return true;
     }
 
     @Override
@@ -407,7 +473,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         epgLp.rightMargin = dp(6);
         topBar.addView(epgBtn, epgLp);
 
-        ImageView kbBtn = makeIconRoundBtn(IC_KEYBOARD, 44, SURF_TOP, TEXT, v -> {
+        kbBtn = makeIconRoundBtn(IC_KEYBOARD, 44, SURF_TOP, TEXT, v -> {
             if (epgOpen) setEpgPageOpen(false);
             toggleKeyboard();
         });
@@ -509,14 +575,8 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         appsScroll.addView(appsRow);
         remote.addView(appsScroll, lpMatchWrap(0, 8));
 
-        // 7. Quick Inputs Row (HDMI 1 / 2 / 3)
-        HorizontalScrollView inputsScroll = new HorizontalScrollView(this);
-        inputsScroll.setHorizontalScrollBarEnabled(false);
-        inputsScroll.setFillViewport(true);
-        inputsRow = new LinearLayout(this);
-        inputsRow.setOrientation(LinearLayout.HORIZONTAL);
-        inputsScroll.addView(inputsRow);
-        remote.addView(inputsScroll, lpMatchWrap(0, 0));
+        // 7. Bottom Row: One-Tap Input, Picture Mode & Audio Output Quick Switcher
+        remote.addView(buildQuickSwitchRow(), lpMatchWrap(0, 0));
 
         contentStack.addView(remote, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1010,11 +1070,31 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
 
     private void toggleKeyboard() {
         boolean show = keyboardBar.getVisibility() != View.VISIBLE;
+        setKeyboardVisible(show, false);
+    }
+
+    private void setKeyboardVisible(boolean show, boolean autoShown) {
+        if (keyboardBar == null || keyboardInput == null) return;
+        boolean wasVisible = keyboardBar.getVisibility() == View.VISIBLE;
+        keyboardAutoShown = show && autoShown;
         keyboardBar.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (kbBtn != null) styleRoundToggleBtn(kbBtn, IC_KEYBOARD, show);
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (show) {
+            if (!wasVisible && autoShown) {
+                updatingIme = true;
+                lastSyncedImeText = "";
+                keyboardInput.setText("");
+                updatingIme = false;
+            }
             keyboardInput.requestFocus();
-            if (imm != null) imm.showSoftInput(keyboardInput, InputMethodManager.SHOW_IMPLICIT);
+            if (imm != null) {
+                keyboardInput.post(() -> {
+                    if (keyboardBar.getVisibility() == View.VISIBLE) {
+                        imm.showSoftInput(keyboardInput, InputMethodManager.SHOW_IMPLICIT);
+                    }
+                });
+            }
         } else if (imm != null) {
             imm.hideSoftInputFromWindow(keyboardInput.getWindowToken(), 0);
         }
@@ -1114,6 +1194,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             renderChannel(tv.getLastChannel(), false);
         }
         syncMediaContext();
+        refreshQuickSwitchLabels();
         if (epgController != null) {
             epgController.onConnectionStateChanged(state);
         }
@@ -1142,13 +1223,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             else epgController.onClose();
         }
         if (epgBtn != null) {
-            epgBtn.setImageDrawable(makeVectorIcon(IC_GUIDE, open ? CYAN : TEXT));
-            GradientDrawable shape = new GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{open ? MODE_ACT_TOP : SURF_TOP, open ? MODE_ACT_BOT : SURF_BOT});
-            shape.setShape(GradientDrawable.OVAL);
-            shape.setStroke(dp(1), open ? CYAN : STROKE);
-            epgBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(RIPPLE_COLOR), shape, shape));
+            styleRoundToggleBtn(epgBtn, IC_GUIDE, open);
         }
         if (!open) {
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
@@ -1158,10 +1233,36 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         }
     }
 
+    private void styleRoundToggleBtn(ImageView btn, int iconType, boolean active) {
+        btn.setImageDrawable(makeVectorIcon(iconType, active ? CYAN : TEXT));
+        GradientDrawable shape = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{active ? MODE_ACT_TOP : SURF_TOP, active ? MODE_ACT_BOT : SURF_BOT});
+        shape.setShape(GradientDrawable.OVAL);
+        shape.setStroke(dp(1), active ? CYAN : STROKE);
+        btn.setBackground(new RippleDrawable(ColorStateList.valueOf(RIPPLE_COLOR), shape, shape));
+    }
+
+    @Override
+    public void onTvKeyboardFocusChanged(boolean focused) {
+        if (focused) {
+            if (!hasWindowFocus() || epgOpen) return;
+            setKeyboardVisible(true, true);
+        } else if (keyboardAutoShown) {
+            setKeyboardVisible(false, false);
+        }
+    }
+
+    @Override
+    public void onMediaModesChanged(String pictureMode, String soundOutput) {
+        refreshQuickSwitchLabels();
+    }
+
     @Override
     public void onChannelChanged(WebOsClient.ChannelInfo info) {
         renderChannel(info, tv.getState() == WebOsClient.State.CONNECTED);
         syncMediaContext();
+        refreshQuickSwitchLabels();
         if (epgController != null) {
             epgController.onActiveChannelUpdated(
                     tv.getCurChannelId(),
@@ -1306,57 +1407,386 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             inputs.add(new WebOsClient.AppItem("HDMI_3", "HDMI 3", true));
         }
 
-        populateLauncherRow(appsRow, apps, false);
-        populateLauncherRow(inputsRow, inputs, true);
+        cachedInputsList.clear();
+        cachedInputsList.addAll(inputs);
+        populateLauncherRow(appsRow, apps);
+        refreshQuickSwitchLabels();
+        updateLauncherShortcuts(apps, false);
     }
 
-    private void populateLauncherRow(LinearLayout row, List<WebOsClient.AppItem> items, boolean isInputRow) {
+    private void updateLauncherShortcuts(List<WebOsClient.AppItem> apps, boolean force) {
+        ShortcutManager sm = getSystemService(ShortcutManager.class);
+        if (sm == null || apps == null) return;
+        int max = Math.min(4, sm.getMaxShortcutCountPerActivity());
+        if (max <= 0) return;
+
+        List<WebOsClient.AppItem> selected = new ArrayList<>();
+        for (WebOsClient.AppItem item : apps) {
+            if (item == null || item.isInput || item.id.isEmpty()) continue;
+            if (item.id.contains("livetv")) continue;
+            selected.add(item);
+            if (selected.size() >= max) break;
+        }
+        if (selected.isEmpty()) {
+            for (WebOsClient.AppItem item : apps) {
+                if (item != null && !item.isInput && !item.id.isEmpty()) {
+                    selected.add(item);
+                    if (selected.size() >= max) break;
+                }
+            }
+        }
+
+        StringBuilder sig = new StringBuilder();
+        for (WebOsClient.AppItem item : selected) {
+            sig.append(item.id).append('|').append(item.label).append(';');
+        }
+        String nextSig = sig.toString();
+        if (!force && nextSig.equals(lastShortcutSig)) return;
+        lastShortcutSig = nextSig;
+        shortcutApps = new ArrayList<>(selected);
+
+        List<ShortcutInfo> shortcuts = new ArrayList<>(selected.size());
+        for (int i = 0; i < selected.size(); i++) {
+            WebOsClient.AppItem item = selected.get(i);
+            Intent launchIntent = new Intent(this, MainActivity.class)
+                    .setAction(ACTION_LAUNCH_TV_APP)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(EXTRA_APP_ID, item.id)
+                    .putExtra(EXTRA_APP_LABEL, item.label)
+                    .putExtra(EXTRA_APP_INPUT, item.isInput);
+            ShortcutInfo.Builder b = new ShortcutInfo.Builder(this, "tv_app_" + item.id)
+                    .setShortLabel(item.label)
+                    .setLongLabel("Open " + item.label)
+                    .setRank(i)
+                    .setIntent(launchIntent);
+            Bitmap iconBmp = createShortcutIconBitmap(item);
+            if (iconBmp != null) {
+                b.setIcon(Icon.createWithBitmap(iconBmp));
+            }
+            shortcuts.add(b.build());
+        }
+        try {
+            sm.setDynamicShortcuts(shortcuts);
+        } catch (Exception ignored) {}
+    }
+
+    private Bitmap createShortcutIconBitmap(WebOsClient.AppItem item) {
+        int size = Math.max(96, Math.min(192, dp(48)));
+        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        float r = size * 0.24f;
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setShader(new LinearGradient(0f, 0f, 0f, size,
+                new int[]{SURF_TOP, SURF_BOT}, null, Shader.TileMode.CLAMP));
+        RectF box = new RectF(1f, 1f, size - 1f, size - 1f);
+        c.drawRoundRect(box, r, r, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(2f, size * 0.02f));
+        p.setColor(STROKE);
+        c.drawRoundRect(box, r, r, p);
+
+        int pad = Math.round(size * 0.16f);
+        Drawable logo = makeAppLogoDrawable(item.id, item.label);
+        if (logo != null) {
+            logo.setBounds(pad, pad, size - pad, size - pad);
+            logo.draw(c);
+            return out;
+        }
+        Bitmap cached = logoLoader != null ? logoLoader.loadCachedAppIcon(item.id) : null;
+        if (cached != null) {
+            float scale = Math.min((float) (size - pad * 2) / Math.max(1, cached.getWidth()),
+                    (float) (size - pad * 2) / Math.max(1, cached.getHeight()));
+            float dw = cached.getWidth() * scale;
+            float dh = cached.getHeight() * scale;
+            RectF dst = new RectF((size - dw) / 2f, (size - dh) / 2f, (size + dw) / 2f, (size + dh) / 2f);
+            Paint bp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            c.drawBitmap(cached, null, dst, bp);
+            return out;
+        }
+        Paint badge = new Paint(Paint.ANTI_ALIAS_FLAG);
+        badge.setColor(pickChannelColor(item.label));
+        RectF inner = new RectF(pad, pad, size - pad, size - pad);
+        c.drawRoundRect(inner, size * 0.18f, size * 0.18f, badge);
+        Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        tp.setColor(Color.WHITE);
+        tp.setTextAlign(Paint.Align.CENTER);
+        tp.setTypeface(Typeface.DEFAULT_BOLD);
+        tp.setTextSize(size * 0.34f);
+        Paint.FontMetrics fm = tp.getFontMetrics();
+        float ty = size / 2f - (fm.ascent + fm.descent) / 2f;
+        c.drawText(makeInitials(item.label, "TV"), size / 2f, ty, tp);
+        return out;
+    }
+
+    private void populateLauncherRow(LinearLayout row, List<WebOsClient.AppItem> items) {
         row.removeAllViews();
-        int count = Math.min(items.size(), isInputRow ? 6 : 8);
+        int count = Math.min(items.size(), 8);
         boolean fillEqual = count <= 4;
         for (int i = 0; i < count; i++) {
             final WebOsClient.AppItem item = items.get(i);
-            View btn = isInputRow ? buildInputButton(item) : buildAppButton(item);
-            LinearLayout.LayoutParams lp;
-            if (fillEqual) {
-                lp = new LinearLayout.LayoutParams(0, dp(isInputRow ? 44 : 46), 1f);
-            } else {
-                lp = new LinearLayout.LayoutParams(
-                        isInputRow ? ViewGroup.LayoutParams.WRAP_CONTENT : dp(72),
-                        dp(isInputRow ? 44 : 46));
-            }
+            View btn = buildAppButton(item);
+            LinearLayout.LayoutParams lp = fillEqual
+                    ? new LinearLayout.LayoutParams(0, dp(46), 1f)
+                    : new LinearLayout.LayoutParams(dp(72), dp(46));
             if (i > 0) lp.leftMargin = dp(8);
             row.addView(btn, lp);
         }
     }
 
-    private LinearLayout buildInputButton(final WebOsClient.AppItem item) {
+    private LinearLayout buildQuickSwitchRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView[] lblOut = new TextView[1];
+        LinearLayout inputPill = makeQuickSwitchPill(
+                makeInputIconDrawable("HDMI", "Inputs"), "Inputs", lblOut,
+                v -> showInputPickerDialog(),
+                v -> toggleQuickInput());
+        inputSwitchLabel = lblOut[0];
+        row.addView(inputPill, quickPillLp(0, dp(4)));
+
+        LinearLayout picPill = makeQuickSwitchPill(
+                makeVectorIcon(IC_PICTURE, CYAN), "Picture", lblOut,
+                v -> showPresetModeDialog("Picture Mode", "Tap to switch preset • Long-press toggles Filmmaker ↔ Game",
+                        PICTURE_MODES, tv.getPictureMode(),
+                        (key, title) -> tv.setPictureMode(key, title)),
+                v -> toggleQuickPictureMode());
+        picSwitchLabel = lblOut[0];
+        row.addView(picPill, quickPillLp(dp(4), dp(4)));
+
+        LinearLayout soundPill = makeQuickSwitchPill(
+                makeVectorIcon(IC_SOUND, CYAN), "Sound", lblOut,
+                v -> showPresetModeDialog("Audio Output", "Tap to switch speaker • Long-press toggles TV Spk ↔ ARC",
+                        SOUND_OUTPUTS, tv.getSoundOutput(),
+                        (key, title) -> tv.setSoundOutput(key, title)),
+                v -> toggleQuickSoundOutput());
+        soundSwitchLabel = lblOut[0];
+        row.addView(soundPill, quickPillLp(dp(4), 0));
+
+        return row;
+    }
+
+    private LinearLayout.LayoutParams quickPillLp(int leftPx, int rightPx) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        lp.leftMargin = leftPx;
+        lp.rightMargin = rightPx;
+        return lp;
+    }
+
+    private LinearLayout makeQuickSwitchPill(Drawable iconDrawable, String initialLabel, TextView[] labelRef,
+                                             View.OnClickListener onTap, View.OnLongClickListener onLongTap) {
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER);
-        pill.setPadding(dp(10), 0, dp(10), 0);
+        pill.setPadding(dp(8), 0, dp(8), 0);
         pill.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 18));
         pill.setClipToOutline(true);
 
         ImageView icon = new ImageView(this);
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        icon.setImageDrawable(makeInputIconDrawable(item.id, item.label));
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(17), dp(14));
+        icon.setImageDrawable(iconDrawable);
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(16), dp(14));
         iLp.rightMargin = dp(6);
         pill.addView(icon, iLp);
 
         TextView label = new TextView(this);
-        label.setText(item.label);
+        label.setText(initialLabel);
         label.setTextColor(TEXT);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         label.setTypeface(Typeface.DEFAULT_BOLD);
         label.setSingleLine(true);
         label.setEllipsize(TextUtils.TruncateAt.END);
         pill.addView(label);
+        labelRef[0] = label;
 
-        pill.setOnClickListener(click -> tv.launch(item));
+        pill.setOnClickListener(onTap);
+        pill.setOnLongClickListener(v -> {
+            haptic(v);
+            return onLongTap.onLongClick(v);
+        });
         attachPressHaptic(pill);
         return pill;
+    }
+
+    private void refreshQuickSwitchLabels() {
+        if (inputSwitchLabel != null) {
+            inputSwitchLabel.setText(resolveActiveInputPillLabel());
+        }
+        if (picSwitchLabel != null) {
+            String pm = lookupPresetLabel(PICTURE_MODES, tv != null ? tv.getPictureMode() : "", 2, "Picture");
+            picSwitchLabel.setText(pm);
+        }
+        if (soundSwitchLabel != null) {
+            String so = lookupPresetLabel(SOUND_OUTPUTS, tv != null ? tv.getSoundOutput() : "", 2, "Sound");
+            soundSwitchLabel.setText(so);
+        }
+    }
+
+    private String resolveActiveInputPillLabel() {
+        String appId = tv != null ? tv.getCurrentAppId() : "";
+        if (appId.contains("livetv")) return "Live TV";
+        String lower = appId.toLowerCase(java.util.Locale.US);
+        if (lower.contains("hdmi")) {
+            for (WebOsClient.AppItem in : cachedInputsList) {
+                String cleanId = in.id.toLowerCase(java.util.Locale.US).replace("_", "");
+                if (lower.contains(cleanId)) return in.label;
+            }
+        }
+        return "Inputs";
+    }
+
+    private static String lookupPresetLabel(String[][] table, String key, int col, String fallback) {
+        if (key == null || key.isEmpty()) return fallback;
+        for (String[] row : table) {
+            if (row[0].equalsIgnoreCase(key)) return row[col];
+        }
+        return fallback;
+    }
+
+    private void showInputPickerDialog() {
+        List<WebOsClient.AppItem> choices = new ArrayList<>();
+        choices.add(new WebOsClient.AppItem("com.webos.app.livetv", "Live TV", false));
+        choices.addAll(cachedInputsList);
+
+        String activeId = tv.getCurrentAppId().toLowerCase(java.util.Locale.US);
+        String[][] rows = new String[choices.size()][2];
+        String activeKey = "";
+        for (int i = 0; i < choices.size(); i++) {
+            WebOsClient.AppItem item = choices.get(i);
+            rows[i][0] = item.id;
+            rows[i][1] = item.label;
+            if (!activeId.isEmpty() && (activeId.equals(item.id.toLowerCase(java.util.Locale.US))
+                    || (item.isInput && activeId.contains(item.id.toLowerCase(java.util.Locale.US).replace("_", ""))))) {
+                activeKey = item.id;
+            }
+        }
+        showPresetModeDialog("Switch Input", "Tap source • Long-press pill toggles Live TV ↔ HDMI",
+                rows, activeKey, (key, title) -> {
+                    for (WebOsClient.AppItem item : choices) {
+                        if (item.id.equals(key)) {
+                            tv.launch(item);
+                            return;
+                        }
+                    }
+                });
+    }
+
+    private boolean toggleQuickInput() {
+        String cur = tv.getCurrentAppId().toLowerCase(java.util.Locale.US);
+        if (!cur.isEmpty() && !cur.contains("livetv")) {
+            tv.launch(new WebOsClient.AppItem("com.webos.app.livetv", "Live TV", false));
+            return true;
+        }
+        if (!cachedInputsList.isEmpty()) {
+            tv.launch(cachedInputsList.get(0));
+            return true;
+        }
+        return false;
+    }
+
+    private boolean toggleQuickPictureMode() {
+        String cur = tv.getPictureMode();
+        boolean isFilmmaker = "filmMaker".equalsIgnoreCase(cur);
+        String nextKey = isFilmmaker ? "game" : "filmMaker";
+        String nextTitle = isFilmmaker ? "Game Optimizer" : "Filmmaker Mode";
+        tv.setPictureMode(nextKey, nextTitle);
+        return true;
+    }
+
+    private boolean toggleQuickSoundOutput() {
+        String cur = tv.getSoundOutput();
+        boolean isArc = "external_arc".equalsIgnoreCase(cur);
+        String nextKey = isArc ? "tv_speaker" : "external_arc";
+        String nextTitle = isArc ? "TV Speaker" : "HDMI ARC / eARC";
+        tv.setSoundOutput(nextKey, nextTitle);
+        return true;
+    }
+
+    private interface ModePickListener {
+        void onPick(String key, String label);
+    }
+
+    private void showPresetModeDialog(String title, String subtitle, String[][] options, String activeKey,
+                                      ModePickListener onPick) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(cardBg(22));
+        card.setPadding(dp(16), dp(16), dp(16), dp(14));
+
+        TextView hdr = new TextView(this);
+        hdr.setText(title);
+        hdr.setTextColor(TEXT);
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        hdr.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(hdr);
+
+        TextView sub = new TextView(this);
+        sub.setText(subtitle);
+        sub.setTextColor(TEXT_DIM);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.topMargin = dp(2);
+        sLp.bottomMargin = dp(12);
+        card.addView(sub, sLp);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        final AlertDialog[] dlgRef = new AlertDialog[1];
+
+        for (int i = 0; i < options.length; i++) {
+            final String key = options[i][0];
+            final String label = options[i][1];
+            boolean isActive = !activeKey.isEmpty() && activeKey.equalsIgnoreCase(key);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(14), dp(11), dp(14), dp(11));
+            row.setBackground(gradRippleBg(isActive ? MODE_ACT_TOP : SURF_ALT, isActive ? MODE_ACT_BOT : SURF_BOT, 14));
+
+            TextView tvLbl = new TextView(this);
+            tvLbl.setText(label);
+            tvLbl.setTextColor(isActive ? CYAN : TEXT);
+            tvLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            tvLbl.setTypeface(Typeface.DEFAULT_BOLD);
+            row.addView(tvLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            if (isActive) {
+                TextView badge = new TextView(this);
+                badge.setText("ACTIVE");
+                badge.setTextColor(CYAN);
+                badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                badge.setTypeface(Typeface.DEFAULT_BOLD);
+                row.addView(badge);
+            }
+
+            row.setOnClickListener(v -> {
+                if (dlgRef[0] != null) dlgRef[0].dismiss();
+                onPick.onPick(key, label);
+            });
+            attachPressHaptic(row);
+
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) rLp.topMargin = dp(6);
+            list.addView(row, rLp);
+        }
+        scroll.addView(list);
+        card.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setView(card)
+                .create();
+        dlgRef[0] = dlg;
+        dlg.show();
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        }
     }
 
     /** Crisp native-DPI HDMI/source connector icon matching top-bar and Quick App vector linework. */
@@ -1469,6 +1899,12 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                             iconImg.setPadding(dp(8), dp(7), dp(8), dp(7));
                             iconImg.setVisibility(View.VISIBLE);
                             fallback.setVisibility(View.GONE);
+                            for (WebOsClient.AppItem sc : shortcutApps) {
+                                if (item.id.equals(sc.id)) {
+                                    updateLauncherShortcuts(shortcutApps, true);
+                                    break;
+                                }
+                            }
                         }
                     });
                 }
@@ -2077,6 +2513,31 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                         p.close();
                         c.drawPath(p, fill);
                     }
+                } else if (type == IC_PICTURE) {
+                    RectF frame = new RectF(cx - r * 1.1f, cy - r * 0.78f, cx + r * 1.1f, cy + r * 0.78f);
+                    c.drawRoundRect(frame, s * 0.1f, s * 0.1f, stroke);
+                    c.drawCircle(cx - r * 0.45f, cy - r * 0.22f, s * 0.08f, fill);
+                    Path hills = new Path();
+                    hills.moveTo(cx - r * 0.78f, cy + r * 0.48f);
+                    hills.lineTo(cx - r * 0.18f, cy - r * 0.02f);
+                    hills.lineTo(cx + r * 0.15f, cy + r * 0.25f);
+                    hills.lineTo(cx + r * 0.52f, cy - r * 0.18f);
+                    hills.lineTo(cx + r * 0.82f, cy + r * 0.48f);
+                    c.drawPath(hills, stroke);
+                } else if (type == IC_SOUND) {
+                    Path cone = new Path();
+                    cone.moveTo(cx - r * 0.95f, cy - r * 0.32f);
+                    cone.lineTo(cx - r * 0.48f, cy - r * 0.32f);
+                    cone.lineTo(cx - r * 0.05f, cy - r * 0.74f);
+                    cone.lineTo(cx - r * 0.05f, cy + r * 0.74f);
+                    cone.lineTo(cx - r * 0.48f, cy + r * 0.32f);
+                    cone.lineTo(cx - r * 0.95f, cy + r * 0.32f);
+                    cone.close();
+                    c.drawPath(cone, fill);
+                    RectF arc1 = new RectF(cx - r * 0.02f, cy - r * 0.44f, cx + r * 0.46f, cy + r * 0.44f);
+                    c.drawArc(arc1, -55f, 110f, false, stroke);
+                    RectF arc2 = new RectF(cx + r * 0.08f, cy - r * 0.78f, cx + r * 0.88f, cy + r * 0.78f);
+                    c.drawArc(arc2, -55f, 110f, false, stroke);
                 }
             }
 

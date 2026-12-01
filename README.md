@@ -2,15 +2,15 @@
 
 # LG Magic
 
-**Zero-bloat (`~85 KB`) native Android remote & 12-hour Electronic Program Guide (EPG) for LG webOS TVs.**  
+**Zero-bloat (`~93 KB`) native Android remote & 12-hour Electronic Program Guide (EPG) for LG webOS TVs.**  
 Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, AndroidX, or external dependencies.
 
-[![Version](https://img.shields.io/badge/release-v2.3-0A84FF?style=flat-square)](https://github.com/caniculabv/lg-magic-remote/releases/tag/v2.3)
-[![APK Size](https://img.shields.io/badge/APK-~85%20KB-16A34A?style=flat-square)](#build--install)
+[![Version](https://img.shields.io/badge/release-v2.4-0A84FF?style=flat-square)](https://github.com/caniculabv/lg-magic-remote/releases/tag/v2.4)
+[![APK Size](https://img.shields.io/badge/APK-~93%20KB-16A34A?style=flat-square)](#build--install)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%E2%80%9335)-3DDC84?style=flat-square)](#build--install)
 [![Stack](https://img.shields.io/badge/Dependencies-Zero%20(Pure%20Java)-64748B?style=flat-square)](#project-structure)
 
-[Screenshots](#screenshots) • [Features](#features) • [What's New in v2.3](#whats-fixed--newly-implemented-v23) • [Project Structure](#project-structure) • [Build & Install](#build--install) • [Setup](#first-time-tv-setup)
+[Screenshots](#screenshots) • [Features](#features) • [What's New in v2.4](#whats-fixed--newly-implemented-v24) • [Project Structure](#project-structure) • [Build & Install](#build--install) • [Setup](#first-time-tv-setup)
 
 </div>
 
@@ -61,13 +61,15 @@ Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, Android
 
 ## Features
 
-- **Instant Wi-Fi Control**: Pure-Java RFC 6455 WebSocket client (`ws://:3000` with automatic `wss://:3001` TLS fallback) and Magic Pointer socket support.
+- **Instant Wi-Fi Control & Automatic DHCP Recovery**: Pure-Java RFC 6455 WebSocket client (`ws://:3000` with automatic `wss://:3001` TLS fallback), Magic Pointer socket support, and Wi-Fi-bound UDP multicast SSDP auto-discovery (`239.255.255.250:1900`, `ST: urn:lge-com:service:webos-second-screen:1`) that recovers seamlessly if the router reassigns your TV's DHCP IP.
 - **Compact `64dp` Live Channel & Show Banner**: Displays the active/last channel, show schedule, and status pill with centered channel number (`LIVE` / `LAST` / `SWITCH`), paired with marginless Dark-Mode-adapted HD channel logos. Tapping the banner while inside an app or HDMI input switches straight back to Live TV.
 - **Ergonomic Control Deck**:
   - Slim brushed `VOL` (`+ / −`) and `CH` (`▲ / ▼`) rockers flanking a context-aware center deck: frosted stadium-pill `3×4` numeric keypad (`1–9` and **`LIST` | `0` | `MUTE`**) during Live TV, automatically swapping to a **Media Transport Deck** (`PLAY`, `PAUSE`, `REW`, `STOP`, `FF`, `MUTE`, `123`) when streaming apps or HDMI inputs are active (plus long-press `LIST` to switch manually).
   - Switchable between the 4-way metallic D-Pad (`OK` + slim crimson ribbed scroll wheel + corner **`HOME`**, **`MENU`**, **`BACK`**, **`EXIT`** tiles) and a hairline-bordered Magic Pointer Touchpad (with Android API 29+ edge Back-gesture exclusion) via the **`D-PAD | TOUCHPAD`** pill permanently anchored below.
 - **Hardware Volume Key Mapping**: Intercepts physical phone Volume Up, Volume Down, and Volume Mute keys in the foreground via `dispatchKeyEvent` (across Remote, Touchpad, Keyboard, and EPG) to control TV audio directly with repeat throttling and haptic feedback.
-- **Unified Vector Quick Apps & HDMI Pills**: Native-DPI vector brand marks (`Jellyfin`, `HBO Max`, `YouTube`, `Web Browser`) and HDMI source buttons (`HDMI 1`, `Samsung`, `HDMI 3`) matching frosted Light/Dark surfaces.
+- **Unified Vector Quick Apps & Input/Picture/Sound Quick Strip**: Native-DPI vector brand marks (`Jellyfin`, `HBO Max`, `YouTube`, `Web Browser`), plus a bottom 3-pill strip (**`Inputs`** | **`Picture`** | **`Sound`**) with 1-tap frosted picker sheets (`ssap://tv/switchInput`, Picture Modes like *Filmmaker Mode* / *Game Optimizer*, and Audio Output like *TV Speaker* / *HDMI ARC* / *Bluetooth*) and long-press instant toggles.
+- **Home Screen App Icon Shortcuts**: Native `ShortcutManager` dynamic launcher shortcuts (long-press the **LG Magic** app icon to wake the TV if asleep and launch Jellyfin, HBO Max, YouTube, Netflix, Kodi, or Browser directly via `ssap://system.launcher/launch`).
+- **Auto-Populating Phone Keyboard (IME)**: Subscribed to `ssap://com.webos.service.ime/registerRemoteKeyboard`—automatically opens the input bar and calls `InputMethodManager.showSoftInput()` whenever a TV text box focuses, forwarding keystrokes via `insertText`, `deleteCharacters`, and `sendEnterKey`, and closing cleanly on blur.
 - **Full-Page 12-Hour EPG Guide (Works Even With TV Off)**:
   - Stream-parses cached XMLTV schedules (`epg_ripper_RO1.xml.gz` + `epg_ripper_HU1.xml.gz`, `2h` TTL, `24h` RAM horizon) alongside live TV SSAP channel/program queries.
   - Displays `NOW` elapsed progress bars, next-up preview, remaining 12-hour show counts, search by name/number, `HD` filter, `NOW` jump, and expandable 12-hour schedule drawer.
@@ -75,13 +77,21 @@ Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, Android
 - **HD Broadcast Logos & Aliases**: Multi-source pipeline (`ChannelLogoLoader` + XMLTV icons + `iptv-org/database`) up to `512px` with margin trimming, Dark-Mode ink adaptation, `32 MB` `LruCache`, 4-thread parallel downloader, and cable alias normalization (`ChannelAliases`).
 - **Persistent Lockscreen & Background Keepalive**: Keeps TV SSAP & pointer WebSockets open when switching apps or locking the phone via `TvKeepAliveService` (`remoteMessaging` foreground service + `WifiLock`) and 20s WebSocket `PING` keepalives, recovering cleanly on unlock.
 - **Full Press & Wheel Haptics**: Immediate `ACTION_DOWN` press feedback across controls plus `CLOCK_TICK` detents on scroll-wheel and two-finger touchpad scrolling.
-- **Wake-on-LAN & Wake-Into-App**: Color-coded Power button (**Blue** TV off, **Green** waking/connecting, **Red** connected). Tapping any app, HDMI input, or EPG channel while off wakes the TV and launches/tunes automatically.
-- **Remote Keyboard (IME)**: Synced TV text input bar with prefix diffing, `DEL`/`SEND` support, and pointer `ENTER` fallback.
+- **Wake-on-LAN & Wake-Into-App**: Color-coded Power button (**Blue** TV off, **Green** waking/connecting, **Red** connected). Tapping any app, home-screen shortcut, HDMI input, or EPG channel while off wakes the TV and launches/tunes automatically.
 - **Adaptive Day/Night Theme & Monochrome Icon**: Follows system Dark/Light mode (`minSdk 26`, `targetSdk 35` edge-to-edge) with dark (`#0E1014`), light (`#F1F5F9`), and Android `<monochrome>` adaptive launcher icons.
 
 ---
 
-## What's Fixed & Newly Implemented (v2.3)
+## What's Fixed & Newly Implemented (v2.4)
+
+### Newly Implemented
+- **Bottom Input • Picture • Sound Quick-Toggle Strip (`MainActivity`, `WebOsClient`)**: Replaced the bottom HDMI-only pills with a frosted 3-pill strip (**`Inputs`** | **`Picture`** | **`Sound`**) synced live with TV state. Tap any pill for a frosted picker (`Live TV` + all HDMI inputs via `ssap://tv/switchInput`, Picture Modes via `ssap://settings/setSystemSettings`, and Audio Outputs via `ssap://audio/changeSoundOutput` with multi-version fallbacks), or long-press for instant 1-step toggles (**Live TV ↔ HDMI**, **Filmmaker Mode ↔ Game Optimizer**, **TV Speaker ↔ HDMI ARC**).
+- **Home Screen App Icon Shortcuts (`MainActivity`, `WebOsClient`)**: Added native `ShortcutManager` dynamic launcher shortcuts with crisp vector/cached icons; supports both cold and `singleTask` `onNewIntent` launches and auto-triggers Wake-on-LAN (`tryWakeForPendingTarget`) when waking a sleeping TV.
+- **Auto-Populating Phone Keyboard (`MainActivity`, `WebOsClient`)**: Wired `registerRemoteKeyboard` focus notifications (`onTvKeyboardFocusChanged`) to automatically open the keyboard bar, highlight the header icon, and call `InputMethodManager.showSoftInput()` whenever a TV text box gains focus, auto-dismissing on blur unless opened manually.
+- **Resilient SSDP Auto-Discovery & DHCP Lease Recovery (`SsdpDiscovery`, `WebOsClient`)**: Bound `MulticastSocket` to the active Wi-Fi IPv4 interface (`findWifiInterface`), added dual `M-SEARCH` bursts (`sendSearchBurst`) + richer descriptor merging, added unexpected mid-session drop recovery and fast unreachable-IP failover in `onClosed`, and silently hydrates UPnP `udn`/name after static-IP pairing (`hydrateTvIdentityAsync`).
+
+<details>
+<summary><strong>Previous Release Notes (v2.3)</strong></summary>
 
 ### Newly Implemented
 - **Hardware Volume Key Mapping (`MainActivity`)**: Overrode `dispatchKeyEvent` (`ACTION_DOWN` / `ACTION_UP` paired bitmask) so physical phone Volume Up/Down/Mute keys control TV audio directly across all foreground views—even while `EditText` search/keyboard bars are focused—with `90 ms` hold-repeat throttling, tactile haptics, and zero Android volume HUD leaks.
@@ -92,6 +102,8 @@ Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, Android
 - **Dark Mode Corner & Touchpad Contrast (`MainActivity`)**: Lifted Dark Mode `TEXT_DIM`, `HINT_COLOR`, D-Pad corner tile foregrounds (`HOME`, `MENU`, `BACK`, `EXIT`), sculpted tile borders, and gave the Touchpad a dedicated `1dp` hairline rim & lifted gradient surface so bounds are crisp in dark rooms.
 - **Toned-Down EPG Tune Pills (`EpgViewController`)**: Replaced bright solid-blue row play circles with calm translucent tinted outlined pills (`cyan` / `green`) and wired the `CH <n>` badge to tune directly while row taps expand the 12-hour schedule drawer.
 - **Consistent Layout & Fixed Header Slots**: Permanently anchored `D-PAD | TOUCHPAD` below the wheel/touchpad container and kept `[EPG]`, `[Keyboard]`, `[Reconnect]` in fixed top-right header positions across Remote and EPG views.
+
+</details>
 
 <details>
 <summary><strong>Previous Release Notes (v2.2)</strong></summary>
@@ -134,16 +146,16 @@ Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, Android
 
 ## Project Structure
 
-- [`AndroidManifest.xml`](AndroidManifest.xml) — App metadata (`v2.3`), foreground-service permissions, and `singleTask` launcher activity (`dev.neon.lgremote`)
-- [`src/dev/neon/lgremote/MainActivity.java`](src/dev/neon/lgremote/MainActivity.java) — Adaptive Dark/Light UI, Remote/EPG view stack, context-aware `3×4` / Media Deck, `MagicWheelView`, edge-protected Touchpad, hardware volume routing, and lifecycle management
+- [`AndroidManifest.xml`](AndroidManifest.xml) — App metadata (`v2.4`), foreground-service permissions, and `singleTask` launcher activity (`dev.neon.lgremote`)
+- [`src/dev/neon/lgremote/MainActivity.java`](src/dev/neon/lgremote/MainActivity.java) — Adaptive Dark/Light UI, Remote/EPG stack, context-aware `3×4` / Media Deck, bottom Input/Picture/Sound strip, `ShortcutManager` integration, auto-IME bar, `MagicWheelView`, edge-protected Touchpad, and hardware volume routing
+- [`src/dev/neon/lgremote/WebOsClient.java`](src/dev/neon/lgremote/WebOsClient.java) — SSAP protocol, Picture/Sound mode RPCs, EPG/channel RPCs, audio sync, Wake-on-LAN, wake-into-app/channel queue, and DHCP IP recovery
+- [`src/dev/neon/lgremote/SsdpDiscovery.java`](src/dev/neon/lgremote/SsdpDiscovery.java) — Wi-Fi-bound UDP multicast SSDP LAN discovery and Wake-on-LAN sender
 - [`src/dev/neon/lgremote/TvKeepAliveService.java`](src/dev/neon/lgremote/TvKeepAliveService.java) — `remoteMessaging` foreground service & `WifiLock` keeping TV sockets alive across screen locks
 - [`src/dev/neon/lgremote/EpgViewController.java`](src/dev/neon/lgremote/EpgViewController.java) — Searchable channel guide, HD filter, live 60s ticker, and 12-hour schedule drawer
 - [`src/dev/neon/lgremote/XmltvGuideLoader.java`](src/dev/neon/lgremote/XmltvGuideLoader.java) — Streaming `.xml.gz` XMLTV parser, 12-hour windowing, icon extraction, and offline guide cache
 - [`src/dev/neon/lgremote/ChannelLogoLoader.java`](src/dev/neon/lgremote/ChannelLogoLoader.java) — Real channel logo lookup, `32 MB` `LruCache`, 4-thread downloader, and trimmed PNG disk cache
 - [`src/dev/neon/lgremote/ChannelAliases.java`](src/dev/neon/lgremote/ChannelAliases.java) — Shared suffix stripping and cable channel alias normalization
-- [`src/dev/neon/lgremote/WebOsClient.java`](src/dev/neon/lgremote/WebOsClient.java) — SSAP protocol, EPG/channel RPCs, audio sync, Wake-on-LAN, wake-into-app/channel queue, and preference caching
 - [`src/dev/neon/lgremote/WsClient.java`](src/dev/neon/lgremote/WsClient.java) — Minimal RFC 6455 `ws://` / `wss://` WebSocket client with async writer thread & 20s PING keepalive
-- [`src/dev/neon/lgremote/SsdpDiscovery.java`](src/dev/neon/lgremote/SsdpDiscovery.java) — LAN SSDP discovery and UDP Wake-on-LAN sender
 - [`res/`](res/) — Adaptive Day/Night and monochrome launcher icon & styles
 - [`screenshots/`](screenshots/) — Application screenshots featured in this README
 - [`build.sh`](build.sh) & [`proguard-rules.pro`](proguard-rules.pro) — Direct `aapt2` + `javac` + `r8` + `zipalign` + `apksigner` build pipeline
