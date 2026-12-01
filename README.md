@@ -1,4 +1,4 @@
-# LG Magic (LG webOS Remote + 12h EPG)
+# LG Magic (LG webOS Remote)
 
 Zero-bloat (~69 KB) native Android remote & 12-hour Electronic Program Guide (EPG) for LG webOS TVs built with pure Android platform APIs—no Gradle, Kotlin, AndroidX, or external dependencies.
 

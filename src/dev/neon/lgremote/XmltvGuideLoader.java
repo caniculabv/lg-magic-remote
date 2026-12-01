@@ -264,7 +264,7 @@ public final class XmltvGuideLoader {
             conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; LGMagicEPG)");
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; LGMagicRemote)");
             if (conn.getResponseCode() == 200) {
                 try (InputStream in = conn.getInputStream();
                      FileOutputStream out = new FileOutputStream(tmp)) {
