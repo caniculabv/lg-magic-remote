@@ -100,6 +100,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     private static final int IC_FF = 17;
     private static final int IC_PICTURE = 18;
     private static final int IC_SOUND = 19;
+    private static final int IC_MODES = 20;
 
     private static final String[][] PICTURE_MODES = {
             {"filmMaker", "Filmmaker Mode", "Filmmaker"},
@@ -141,8 +142,12 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     private int powerColor;
     private TextView muteBtn;
     private TextView mediaMuteBtn;
+    private TextView compactMuteBtn;
+    private View compactMidBar;
     private View numPadView;
     private View mediaPadView;
+    private LinearLayout.LayoutParams midRowLp;
+    private boolean numPadExpanded = false;
     private LinearLayout keyboardBar;
     private EditText keyboardInput;
     private View dpadView;
@@ -434,7 +439,8 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
 
-        powerBtn = makeIconRoundBtn(IC_POWER, 44, SURF_ALT, CYAN, v -> tv.powerToggle());
+        powerBtn = makeIconRoundBtn(IC_POWER, 44, CYAN, BG, v -> tv.powerToggle());
+        stylePowerBtn(CYAN);
         topBar.addView(powerBtn);
 
         LinearLayout statusPill = new LinearLayout(this);
@@ -514,9 +520,13 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         midRow.addView(volCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.56f));
 
         FrameLayout midCenterBox = new FrameLayout(this);
+        compactMidBar = buildCompactMidBar();
         numPadView = buildNumericPad();
+        numPadView.setVisibility(View.GONE);
         mediaPadView = buildMediaPad();
         mediaPadView.setVisibility(View.GONE);
+        midCenterBox.addView(compactMidBar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46), Gravity.CENTER));
         midCenterBox.addView(numPadView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         midCenterBox.addView(mediaPadView, new FrameLayout.LayoutParams(
@@ -531,12 +541,12 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                 v -> tv.sendButton("CHANNELDOWN"));
         midRow.addView(chCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.56f));
 
-        LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.15f);
-        midLp.bottomMargin = dp(8);
-        remote.addView(midRow, midLp);
+        midRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.78f);
+        midRowLp.bottomMargin = dp(8);
+        remote.addView(midRow, midRowLp);
 
-        // 3. Center Interactive Zone (Magic Wheel D-Pad with Corner Keys, or Touchpad)
+        // 3. Center Interactive Zone (Open Magic Wheel D-Pad with Corner Keys, or Touchpad)
         FrameLayout centerBox = new FrameLayout(this);
         dpadView = buildDpad();
         touchpadView = buildTouchpad();
@@ -546,37 +556,52 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         centerBox.addView(touchpadView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout.LayoutParams centerLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.45f);
-        centerLp.bottomMargin = dp(8);
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.85f);
+        centerLp.bottomMargin = dp(10);
         remote.addView(centerBox, centerLp);
 
-        // 4. Mode Toggle (D-Pad | Touchpad) placed below the wheel card
+        // 4. Mode Toggle (D-Pad | Touchpad) with transparent outlined track & center divider
         LinearLayout modeSwitch = new LinearLayout(this);
         modeSwitch.setOrientation(LinearLayout.HORIZONTAL);
-        GradientDrawable trackBg = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, new int[]{MODE_TRACK_TOP, MODE_TRACK_BOT});
-        trackBg.setCornerRadius(dp(20));
-        trackBg.setStroke(dp(1), STROKE);
+        modeSwitch.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable trackBg = new GradientDrawable();
+        trackBg.setColor(Color.TRANSPARENT);
+        trackBg.setCornerRadius(dp(22));
+        trackBg.setStroke(dp(1), isLight ? STROKE : 0xFF3E475B);
         modeSwitch.setBackground(trackBg);
         modeSwitch.setPadding(dp(4), dp(4), dp(4), dp(4));
 
         modeDpadBtn = makeModeTab("D-PAD", true, v -> setPadMode(false));
         modePadBtn = makeModeTab("TOUCHPAD", false, v -> setPadMode(true));
-        modeSwitch.addView(modeDpadBtn, new LinearLayout.LayoutParams(0, dp(30), 1f));
-        modeSwitch.addView(modePadBtn, new LinearLayout.LayoutParams(0, dp(30), 1f));
-        remote.addView(modeSwitch, lpMatchWrap(0, 8));
+        modeSwitch.addView(modeDpadBtn, new LinearLayout.LayoutParams(0, dp(32), 1f));
 
-        // 5. Quick Apps Row (Jellyfin featured + other apps, no Netflix/Prime)
+        View divider = new View(this);
+        divider.setBackgroundColor(isLight ? STROKE : 0xFF475569);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(dp(1), dp(14));
+        divLp.leftMargin = dp(4);
+        divLp.rightMargin = dp(4);
+        modeSwitch.addView(divider, divLp);
+
+        modeSwitch.addView(modePadBtn, new LinearLayout.LayoutParams(0, dp(32), 1f));
+        LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(dp(220), ViewGroup.LayoutParams.WRAP_CONTENT);
+        modeLp.gravity = Gravity.CENTER_HORIZONTAL;
+        modeLp.bottomMargin = dp(10);
+        remote.addView(modeSwitch, modeLp);
+
+        // 5. Merged Bottom Dock (Taller frosted container holding 5 square app & mode tiles)
         HorizontalScrollView appsScroll = new HorizontalScrollView(this);
         appsScroll.setHorizontalScrollBarEnabled(false);
         appsScroll.setFillViewport(true);
+        GradientDrawable dockBg = new GradientDrawable();
+        dockBg.setColor(isLight ? SURF_TOP : 0xFF151D2B);
+        dockBg.setCornerRadius(dp(24));
+        dockBg.setStroke(dp(1), isLight ? STROKE : 0xFF384459);
+        appsScroll.setBackground(dockBg);
+        appsScroll.setPadding(dp(8), dp(8), dp(8), dp(8));
         appsRow = new LinearLayout(this);
         appsRow.setOrientation(LinearLayout.HORIZONTAL);
         appsScroll.addView(appsRow);
-        remote.addView(appsScroll, lpMatchWrap(0, 8));
-
-        // 7. Bottom Row: One-Tap Input, Picture Mode & Audio Output Quick Switcher
-        remote.addView(buildQuickSwitchRow(), lpMatchWrap(0, 0));
+        remote.addView(appsScroll, lpMatchWrap(0, 0));
 
         contentStack.addView(remote, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -770,8 +795,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
 
     private View buildDpad() {
         FrameLayout card = new FrameLayout(this);
-        card.setBackground(cardBg(26));
-        card.setPadding(dp(9), dp(9), dp(9), dp(9));
+        card.setPadding(dp(4), dp(4), dp(4), dp(4));
         card.addView(new MagicWheelView(), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
 
@@ -786,13 +810,15 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
 
     private void addDpadCornerBtn(FrameLayout parent, int icon, String label, int fg, int gravity, View.OnClickListener click) {
         LinearLayout tile = makeNavTile(icon, label, fg, click);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(58), dp(46), gravity);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(62), dp(50), gravity);
+        lp.setMargins(dp(6), dp(6), dp(6), dp(6));
         parent.addView(tile, lp);
     }
 
     /** Glossy Magic Remote wheel + D-pad ring adapted to LG Remote's dark/light palette. */
     private final class MagicWheelView extends View {
         private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint brushPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint bevelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint wellPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint wheelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -810,8 +836,8 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             super(MainActivity.this);
             bevelPaint.setStyle(Paint.Style.STROKE);
             bevelPaint.setColor(STROKE);
-            wellPaint.setColor(isLight ? 0xFFCBD5E1 : 0xFF070A10);
-            ridgePaint.setColor(0x99700B28);
+            wellPaint.setColor(isLight ? 0xFFCBD5E1 : 0xFF151F30);
+            ridgePaint.setColor(0xB858061C);
             ridgePaint.setStrokeCap(Paint.Cap.ROUND);
             ridgeHiPaint.setColor(0x38FFFFFF);
             ridgeHiPaint.setStrokeCap(Paint.Cap.ROUND);
@@ -825,29 +851,52 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         @Override
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             float cx = w / 2f, cy = h / 2f;
-            float r = Math.min(w, h) / 2f;
+            float r = Math.min(cx, cy) - dp(48);
             int[] sweep = isLight
                     ? new int[]{0xFFE2E8F0, 0xFFFFFFFF, 0xFFD5DEE9, 0xFFE8EEF5, 0xFFFFFFFF, 0xFFE2E8F0}
-                    : new int[]{0xFF111623, 0xFF2E3B59, 0xFF151C2B, 0xFF0E131E, 0xFF26324B, 0xFF111623};
+                    : new int[]{0xFF232833, 0xFF565E6E, 0xFF282E3B, 0xFF1B2029, 0xFF474F5E, 0xFF232833};
             SweepGradient sg = new SweepGradient(cx, cy, sweep,
                     new float[]{0f, 0.14f, 0.35f, 0.55f, 0.78f, 1f});
             Matrix m = new Matrix();
             m.postRotate(-35f, cx, cy);
             sg.setLocalMatrix(m);
             ringPaint.setShader(sg);
+            bevelPaint.setColor(isLight ? STROKE : 0xFF5A6375);
 
-            wheelPaint.setShader(new LinearGradient(cx, cy - r * 0.36f, cx, cy + r * 0.36f,
-                    new int[]{0xFF880E2F, 0xFFE11D48, 0xFFFF4D79, 0xFFE11D48, 0xFF880E2F},
-                    new float[]{0f, 0.28f, 0.5f, 0.72f, 1f}, Shader.TileMode.CLAMP));
+            int d = Math.max(2, (int) (r * 2f));
+            Bitmap grain = Bitmap.createBitmap(d, d, Bitmap.Config.ARGB_8888);
+            Canvas gc = new Canvas(grain);
+            Paint gp = new Paint(Paint.ANTI_ALIAS_FLAG);
+            gp.setStyle(Paint.Style.STROKE);
+            gp.setStrokeWidth(1.2f);
+            float gcx = d / 2f, gcy = d / 2f;
+            int seed = 1337;
+            for (float rr = r * 0.48f; rr < r - 1f; rr += 2.0f) {
+                seed = seed * 1103515245 + 12345;
+                int v = (seed >>> 16) & 0xFF;
+                gp.setColor((v & 1) == 0 ? 0x12FFFFFF : 0x14000000);
+                gc.drawCircle(gcx, gcy, rr, gp);
+            }
+            brushPaint.setShader(new android.graphics.BitmapShader(grain, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+
+            wheelPaint.setShader(new LinearGradient(cx - r * 0.088f, cy, cx + r * 0.088f, cy,
+                    new int[]{0xFF6B0B24, 0xFFD61F4B, 0xFFFF527D, 0xFFD61F4B, 0xFF6B0B24},
+                    new float[]{0f, 0.24f, 0.5f, 0.76f, 1f}, Shader.TileMode.CLAMP));
         }
 
         @Override
         protected void onDraw(Canvas c) {
             float cx = getWidth() / 2f, cy = getHeight() / 2f;
-            float r = Math.min(cx, cy) - dp(2);
+            float r = Math.min(cx, cy) - dp(48);
             if (r <= 0) return;
 
             c.drawCircle(cx, cy, r, ringPaint);
+            if (brushPaint.getShader() != null) {
+                c.save();
+                c.translate(cx - r, cy - r);
+                c.drawCircle(r, r, r, brushPaint);
+                c.restore();
+            }
             bevelPaint.setStrokeWidth(dp(1));
             c.drawCircle(cx, cy, r, bevelPaint);
 
@@ -857,32 +906,41 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                 c.drawArc(arcRect, start, 90f, true, activePaint);
             }
 
-            // Center wheel recess
-            c.drawCircle(cx, cy, r * 0.41f, wellPaint);
+            // Center wheel dark navy recess matching mockup diameter & crisp dark bezel
+            float wellR = r * 0.48f;
+            c.drawCircle(cx, cy, wellR, wellPaint);
+            Paint wellRim = new Paint(Paint.ANTI_ALIAS_FLAG);
+            wellRim.setStyle(Paint.Style.STROKE);
+            wellRim.setStrokeWidth(dp(1));
+            wellRim.setColor(isLight ? STROKE : 0xFF0A0D14);
+            c.drawCircle(cx, cy, wellR, wellRim);
 
-            // Directional chevrons on ring
-            float d = r * 0.70f;
-            float a = Math.max(dp(5), r * 0.065f);
+            // Directional chevrons centered on the brushed metallic ring
+            float d = r * 0.74f;
+            float a = Math.max(dp(4), r * 0.052f);
             drawChevron(c, cx, cy - d, a, 0);
             drawChevron(c, cx + d, cy, a, 1);
             drawChevron(c, cx, cy + d, a, 2);
             drawChevron(c, cx - d, cy, a, 3);
 
-            // Balanced Magic Remote cylindrical ribbed scroll-wheel roller
-            float ww = r * 0.155f;
-            float wh = r * 0.36f;
+            // Slim Magic Remote cylindrical ribbed scroll-wheel roller
+            float ww = r * 0.088f;
+            float wh = r * 0.355f;
             RectF pill = new RectF(cx - ww, cy - wh, cx + ww, cy + wh);
             c.drawRoundRect(pill, ww, ww, wheelPaint);
-            wheelRimPaint.setStrokeWidth(dp(1));
-            c.drawRoundRect(pill, ww, ww, wheelRimPaint);
+            Paint wheelShadow = new Paint(Paint.ANTI_ALIAS_FLAG);
+            wheelShadow.setStyle(Paint.Style.STROKE);
+            wheelShadow.setStrokeWidth(dp(1));
+            wheelShadow.setColor(0xCC090B10);
+            c.drawRoundRect(pill, ww, ww, wheelShadow);
 
-            float grooveW = Math.max(2f, dp(1));
+            float grooveW = Math.max(1.5f, dp(1));
             ridgePaint.setStrokeWidth(grooveW);
-            ridgeHiPaint.setStrokeWidth(Math.max(1.5f, grooveW * 0.7f));
-            float step = wh * 0.175f;
-            for (int k = -3; k <= 3; k++) {
+            ridgeHiPaint.setStrokeWidth(Math.max(1f, grooveW * 0.65f));
+            float step = wh * 0.125f;
+            for (int k = -6; k <= 6; k++) {
                 float ry = cy + k * step;
-                float halfW = ww * (Math.abs(k) == 3 ? 0.52f : 0.68f);
+                float halfW = ww * (Math.abs(k) >= 5 ? 0.48f : 0.68f);
                 c.drawLine(cx - halfW, ry, cx + halfW, ry, ridgePaint);
                 c.drawLine(cx - halfW, ry + grooveW, cx + halfW, ry + grooveW, ridgeHiPaint);
             }
@@ -893,18 +951,23 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         }
 
         private void drawChevron(Canvas c, float x, float y, float s, int dir) {
+            Paint cp = new Paint(Paint.ANTI_ALIAS_FLAG);
+            cp.setColor(arrowPaint.getColor());
+            cp.setStyle(Paint.Style.STROKE);
+            cp.setStrokeWidth(Math.max(3f, dp(2)));
+            cp.setStrokeCap(Paint.Cap.ROUND);
+            cp.setStrokeJoin(Paint.Join.ROUND);
             Path p = new Path();
             if (dir == 0) {
-                p.moveTo(x, y - s); p.lineTo(x + s, y + s * 0.65f); p.lineTo(x - s, y + s * 0.65f);
+                p.moveTo(x - s, y + s * 0.45f); p.lineTo(x, y - s * 0.55f); p.lineTo(x + s, y + s * 0.45f);
             } else if (dir == 2) {
-                p.moveTo(x, y + s); p.lineTo(x + s, y - s * 0.65f); p.lineTo(x - s, y - s * 0.65f);
+                p.moveTo(x - s, y - s * 0.45f); p.lineTo(x, y + s * 0.55f); p.lineTo(x + s, y - s * 0.45f);
             } else if (dir == 1) {
-                p.moveTo(x + s, y); p.lineTo(x - s * 0.65f, y - s); p.lineTo(x - s * 0.65f, y + s);
+                p.moveTo(x - s * 0.45f, y - s); p.lineTo(x + s * 0.55f, y); p.lineTo(x - s * 0.45f, y + s);
             } else {
-                p.moveTo(x - s, y); p.lineTo(x + s * 0.65f, y - s); p.lineTo(x + s * 0.65f, y + s);
+                p.moveTo(x + s * 0.45f, y - s); p.lineTo(x - s * 0.55f, y); p.lineTo(x + s * 0.45f, y + s);
             }
-            p.close();
-            c.drawPath(p, arrowPaint);
+            c.drawPath(p, cp);
         }
 
         @Override
@@ -915,11 +978,12 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             float dist = (float) Math.hypot(dx, dy);
 
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                float outerR = r - dp(48);
                 downY = lastY = e.getY();
                 scrolled = false;
-                if (dist < r * 0.43f) {
+                if (dist < outerR * 0.48f) {
                     activeZone = 4;
-                } else if (dist <= r) {
+                } else if (dist <= outerR + dp(8)) {
                     if (Math.abs(dx) > Math.abs(dy)) activeZone = dx > 0 ? 1 : 3;
                     else activeZone = dy > 0 ? 2 : 0;
                 } else {
@@ -1054,10 +1118,65 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         styleModeTab(modePadBtn, pad);
     }
 
+    private LinearLayout buildCompactMidBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackground(cardBg(23));
+        bar.setPadding(dp(5), dp(5), dp(5), dp(5));
+
+        TextView numBtn = makeKey("123", TEXT, 12.5f, v -> setNumPadExpanded(true));
+        numBtn.setBackground(gradRippleBg(DPAD_TOP, DPAD_BOT, 18));
+        numBtn.setSingleLine(true);
+        bar.addView(numBtn, weightLp(0, 1f, dp(3)));
+
+        TextView listBtn = makeKey("LIST", TEXT_DIM, 11.5f, v -> tv.sendButton("LIST"));
+        listBtn.setBackground(gradRippleBg(DPAD_TOP, DPAD_BOT, 18));
+        listBtn.setSingleLine(true);
+        listBtn.setOnLongClickListener(v -> {
+            haptic(v);
+            setNumPadExpanded(false);
+            return true;
+        });
+        bar.addView(listBtn, weightLp(dp(3), 1f, dp(3)));
+
+        compactMuteBtn = makeKey("MUTE", TEXT_DIM, 11.5f, v -> tv.toggleMute());
+        compactMuteBtn.setBackground(gradRippleBg(DPAD_TOP, DPAD_BOT, 18));
+        compactMuteBtn.setSingleLine(true);
+        bar.addView(compactMuteBtn, weightLp(dp(3), 1f, 0));
+        return bar;
+    }
+
+    private void setNumPadExpanded(boolean expanded) {
+        numPadExpanded = expanded;
+        syncMidCenterVisibility();
+    }
+
+    private void syncMidCenterVisibility() {
+        if (mediaDeckActive) {
+            if (compactMidBar != null) compactMidBar.setVisibility(View.GONE);
+            if (numPadView != null) numPadView.setVisibility(View.GONE);
+            if (mediaPadView != null) mediaPadView.setVisibility(View.VISIBLE);
+        } else if (numPadExpanded) {
+            if (compactMidBar != null) compactMidBar.setVisibility(View.GONE);
+            if (numPadView != null) numPadView.setVisibility(View.VISIBLE);
+            if (mediaPadView != null) mediaPadView.setVisibility(View.GONE);
+        } else {
+            if (compactMidBar != null) compactMidBar.setVisibility(View.VISIBLE);
+            if (numPadView != null) numPadView.setVisibility(View.GONE);
+            if (mediaPadView != null) mediaPadView.setVisibility(View.GONE);
+        }
+        if (midRowLp != null) {
+            midRowLp.weight = (mediaDeckActive || numPadExpanded) ? 1.15f : 0.78f;
+            if (compactMidBar != null && compactMidBar.getParent() != null) {
+                compactMidBar.getParent().requestLayout();
+            }
+        }
+    }
+
     private void setMediaDeckActive(boolean media) {
         mediaDeckActive = media;
-        if (numPadView != null) numPadView.setVisibility(media ? View.GONE : View.VISIBLE);
-        if (mediaPadView != null) mediaPadView.setVisibility(media ? View.VISIBLE : View.GONE);
+        syncMidCenterVisibility();
     }
 
     private void syncMediaContext() {
@@ -1182,7 +1301,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         }
         if (nextPowerColor != powerColor) {
             powerColor = nextPowerColor;
-            powerBtn.setImageDrawable(makeVectorIcon(IC_POWER, powerColor));
+            stylePowerBtn(powerColor);
         }
         if (state == WebOsClient.State.CONNECTED) {
             startKeepAliveService(tv.getSavedName());
@@ -1198,6 +1317,16 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         if (epgController != null) {
             epgController.onConnectionStateChanged(state);
         }
+    }
+
+    private void stylePowerBtn(int bgColor) {
+        if (powerBtn == null) return;
+        powerBtn.setImageDrawable(makeVectorIcon(IC_POWER, isLight ? Color.WHITE : BG));
+        GradientDrawable shape = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{bgColor, bgColor});
+        shape.setShape(GradientDrawable.OVAL);
+        powerBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), shape, shape));
     }
 
     private void startKeepAliveService(String tvName) {
@@ -1310,8 +1439,8 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         if (!connected) {
             setShowText(info.show.isEmpty() ? "Last channel • TV off" : ("Last: " + info.show), false);
             chBadgeView.setText("LAST");
-            chBadgeView.setTextColor(TEXT_DIM);
-            chBadgeView.setBackground(pillOutlined(SURF_ALT, STROKE, 9));
+            chBadgeView.setTextColor(TEXT);
+            chBadgeView.setBackground(pillSolid(SURF_ALT, 9));
         } else if (info.isLive) {
             setShowText(info.show.isEmpty() ? "Live TV" : info.show, true);
             chBadgeView.setText("LIVE");
@@ -1390,6 +1519,10 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         if (mediaMuteBtn != null) {
             mediaMuteBtn.setText(label);
             mediaMuteBtn.setTextColor(fg);
+        }
+        if (compactMuteBtn != null) {
+            compactMuteBtn.setText(label);
+            compactMuteBtn.setTextColor(fg);
         }
     }
 
@@ -1487,12 +1620,6 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         c.drawRoundRect(box, r, r, p);
 
         int pad = Math.round(size * 0.16f);
-        Drawable logo = makeAppLogoDrawable(item.id, item.label);
-        if (logo != null) {
-            logo.setBounds(pad, pad, size - pad, size - pad);
-            logo.draw(c);
-            return out;
-        }
         Bitmap cached = logoLoader != null ? logoLoader.loadCachedAppIcon(item.id) : null;
         if (cached != null) {
             float scale = Math.min((float) (size - pad * 2) / Math.max(1, cached.getWidth()),
@@ -1502,6 +1629,12 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
             RectF dst = new RectF((size - dw) / 2f, (size - dh) / 2f, (size + dw) / 2f, (size + dh) / 2f);
             Paint bp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
             c.drawBitmap(cached, null, dst, bp);
+            return out;
+        }
+        Drawable logo = makeAppLogoDrawable(item.id, item.label);
+        if (logo != null) {
+            logo.setBounds(pad, pad, size - pad, size - pad);
+            logo.draw(c);
             return out;
         }
         Paint badge = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1521,17 +1654,68 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
 
     private void populateLauncherRow(LinearLayout row, List<WebOsClient.AppItem> items) {
         row.removeAllViews();
-        int count = Math.min(items.size(), 8);
-        boolean fillEqual = count <= 4;
+        int count = Math.min(items.size(), 4);
         for (int i = 0; i < count; i++) {
             final WebOsClient.AppItem item = items.get(i);
             View btn = buildAppButton(item);
-            LinearLayout.LayoutParams lp = fillEqual
-                    ? new LinearLayout.LayoutParams(0, dp(46), 1f)
-                    : new LinearLayout.LayoutParams(dp(72), dp(46));
-            if (i > 0) lp.leftMargin = dp(8);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(64), 1f);
+            if (i > 0) lp.leftMargin = dp(7);
             row.addView(btn, lp);
         }
+        LinearLayout modesBtn = new LinearLayout(this);
+        modesBtn.setOrientation(LinearLayout.VERTICAL);
+        modesBtn.setGravity(Gravity.CENTER);
+        modesBtn.setBackground(gradRippleOutlinedBg(
+                isLight ? SURF_ALT : 0xFF101724,
+                isLight ? SURF_BOT : 0xFF0C121D,
+                isLight ? STROKE : 0xFF283244, 17));
+        modesBtn.setClipToOutline(true);
+        modesBtn.setContentDescription("Inputs and Modes");
+
+        ImageView gear = new ImageView(this);
+        gear.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        gear.setImageDrawable(makeVectorIcon(IC_MODES, isLight ? TEXT_DIM : 0xFFCBD5E1));
+        modesBtn.addView(gear, new LinearLayout.LayoutParams(dp(20), dp(20)));
+
+        TextView lbl = new TextView(this);
+        lbl.setText("Inputs &\nModes");
+        lbl.setTextColor(isLight ? TEXT_DIM : 0xFFCBD5E1);
+        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        lbl.setTypeface(Typeface.DEFAULT_BOLD);
+        lbl.setGravity(Gravity.CENTER);
+        lbl.setLineSpacing(0f, 0.94f);
+        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lLp.topMargin = dp(4);
+        modesBtn.addView(lbl, lLp);
+
+        modesBtn.setOnClickListener(v -> showUnifiedModesDialog());
+        attachPressHaptic(modesBtn);
+        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(0, dp(64), 1f);
+        if (count > 0) mLp.leftMargin = dp(7);
+        row.addView(modesBtn, mLp);
+    }
+
+    private void showUnifiedModesDialog() {
+        String[][] entries = {
+                {"input", "HDMI Inputs (" + resolveActiveInputPillLabel() + ")"},
+                {"picture", "Picture Mode (" + lookupPresetLabel(PICTURE_MODES, tv != null ? tv.getPictureMode() : "", 2, "Auto") + ")"},
+                {"sound", "Audio Output (" + lookupPresetLabel(SOUND_OUTPUTS, tv != null ? tv.getSoundOutput() : "", 2, "Auto") + ")"}
+        };
+        showPresetModeDialog("Inputs & Modes", "Choose a category to switch without opening TV settings",
+                entries, "", (key, title) -> {
+                    if ("input".equals(key)) {
+                        showInputPickerDialog();
+                    } else if ("picture".equals(key)) {
+                        showPresetModeDialog("Picture Mode", "Tap to switch preset • Long-press toggles Filmmaker ↔ Game",
+                                PICTURE_MODES, tv.getPictureMode(),
+                                (k, t) -> tv.setPictureMode(k, t));
+                    } else if ("sound".equals(key)) {
+                        showPresetModeDialog("Audio Output", "Tap to switch speaker • Long-press toggles TV Spk ↔ ARC",
+                                SOUND_OUTPUTS, tv.getSoundOutput(),
+                                (k, t) -> tv.setSoundOutput(k, t));
+                    }
+                });
     }
 
     private LinearLayout buildQuickSwitchRow() {
@@ -1850,65 +2034,85 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         };
     }
 
+    private static int resolveBundledAppIconRes(String rawId, String rawLabel) {
+        String id = rawId == null ? "" : rawId.toLowerCase(java.util.Locale.US);
+        String lbl = rawLabel == null ? "" : rawLabel.toLowerCase(java.util.Locale.US);
+        if (id.contains("jellyfin") || id.contains("litefin") || lbl.contains("jellyfin") || lbl.contains("litefin")) {
+            return R.drawable.ic_app_jellyfin;
+        }
+        if (id.contains("hbo") || id.contains("wbd") || lbl.contains("hbo") || lbl.equals("max")) {
+            return R.drawable.ic_app_hbo;
+        }
+        if (id.contains("youtube") || lbl.contains("youtube")) {
+            return R.drawable.ic_app_youtube;
+        }
+        if (id.contains("browser") || lbl.contains("browser")) {
+            return R.drawable.ic_app_browser;
+        }
+        return 0;
+    }
+
     private FrameLayout buildAppButton(final WebOsClient.AppItem item) {
         FrameLayout box = new FrameLayout(this);
-        box.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 18));
-        box.setClipToOutline(true);
         box.setContentDescription(item.label);
 
-        Drawable vectorLogo = makeAppLogoDrawable(item.id, item.label);
-        if (vectorLogo != null) {
+        int bundledRes = resolveBundledAppIconRes(item.id, item.label);
+        if (bundledRes != 0) {
+            box.setBackground(rippleBg(Color.TRANSPARENT, 17));
             ImageView iconImg = new ImageView(this);
             iconImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            iconImg.setPadding(dp(10), dp(8), dp(10), dp(8));
-            iconImg.setImageDrawable(vectorLogo);
+            iconImg.setImageResource(bundledRes);
             box.addView(iconImg, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            box.setOnClickListener(click -> tv.launch(item));
+            attachPressHaptic(box);
+            return box;
+        }
+
+        box.setBackground(gradRippleBg(SURF_TOP, SURF_BOT, 17));
+        box.setClipToOutline(true);
+
+        TextView fallback = new TextView(this);
+        fallback.setText(item.label);
+        fallback.setTextColor(TEXT);
+        fallback.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        fallback.setTypeface(Typeface.DEFAULT_BOLD);
+        fallback.setGravity(Gravity.CENTER);
+        fallback.setSingleLine(true);
+        fallback.setEllipsize(TextUtils.TruncateAt.END);
+        fallback.setPadding(dp(6), 0, dp(6), 0);
+        box.addView(fallback, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        ImageView iconImg = new ImageView(this);
+        iconImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        box.addView(iconImg, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final String key = "_app_" + ChannelLogoLoader.normalize(item.id);
+        iconImg.setTag(key);
+        Bitmap cached = logoLoader.loadCachedAppIcon(item.id);
+        if (cached != null) {
+            iconImg.setImageBitmap(cached);
+            iconImg.setPadding(dp(5), dp(5), dp(5), dp(5));
+            fallback.setVisibility(View.GONE);
         } else {
-            TextView fallback = new TextView(this);
-            fallback.setText(item.label);
-            fallback.setTextColor(TEXT);
-            fallback.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            fallback.setTypeface(Typeface.DEFAULT_BOLD);
-            fallback.setGravity(Gravity.CENTER);
-            fallback.setSingleLine(true);
-            fallback.setEllipsize(TextUtils.TruncateAt.END);
-            fallback.setPadding(dp(6), 0, dp(6), 0);
-            box.addView(fallback, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-            ImageView iconImg = new ImageView(this);
-            iconImg.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            box.addView(iconImg, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-            final String key = "_app_" + ChannelLogoLoader.normalize(item.id);
-            iconImg.setTag(key);
-            Bitmap cached = logoLoader.loadCachedAppIcon(item.id);
-            if (cached != null) {
-                iconImg.setImageBitmap(cached);
-                iconImg.setPadding(dp(8), dp(7), dp(8), dp(7));
-                fallback.setVisibility(View.GONE);
-            } else {
-                iconImg.setVisibility(View.GONE);
-                fallback.setVisibility(View.VISIBLE);
-                if (!item.iconUrl.isEmpty()) {
-                    logoLoader.loadAppIcon(item.id, item.iconUrl, (loadedKey, bmp) -> {
-                        if (loadedKey.equals(iconImg.getTag()) && bmp != null) {
-                            iconImg.setImageBitmap(bmp);
-                            iconImg.setPadding(dp(8), dp(7), dp(8), dp(7));
-                            iconImg.setVisibility(View.VISIBLE);
-                            fallback.setVisibility(View.GONE);
-                            for (WebOsClient.AppItem sc : shortcutApps) {
-                                if (item.id.equals(sc.id)) {
-                                    updateLauncherShortcuts(shortcutApps, true);
-                                    break;
-                                }
-                            }
+            iconImg.setVisibility(View.GONE);
+            fallback.setVisibility(View.VISIBLE);
+            logoLoader.loadAppIcon(item.id, item.label, item.iconUrl, (loadedKey, bmp) -> {
+                if (loadedKey.equals(iconImg.getTag()) && bmp != null) {
+                    iconImg.setImageBitmap(bmp);
+                    iconImg.setPadding(dp(5), dp(5), dp(5), dp(5));
+                    iconImg.setVisibility(View.VISIBLE);
+                    fallback.setVisibility(View.GONE);
+                    for (WebOsClient.AppItem sc : shortcutApps) {
+                        if (item.id.equals(sc.id)) {
+                            updateLauncherShortcuts(shortcutApps, true);
+                            break;
                         }
-                    });
+                    }
                 }
-            }
+            });
         }
 
         box.setOnClickListener(click -> tv.launch(item));
@@ -1972,19 +2176,20 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                     // HBO Max wordmark in crisp theme ink with iconic dot inside 'O'
                     textPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
                     textPaint.setTextAlign(Paint.Align.CENTER);
-                    textPaint.setColor(TEXT);
+                    textPaint.setColor(Color.WHITE);
                     textPaint.setTextSize(u * 0.56f);
                     float hbY = cy + u * 0.04f;
                     c.drawText("HBO", cx, hbY, textPaint);
                     float oCenterX = cx + textPaint.measureText("HBO") * 0.315f;
                     float oCenterY = hbY - u * 0.20f;
-                    fill.setColor(TEXT);
+                    fill.setColor(Color.WHITE);
                     c.drawCircle(oCenterX, oCenterY, u * 0.068f, fill);
 
-                    textPaint.setTextSize(u * 0.31f);
-                    textPaint.setColor(isLight ? 0xFF475569 : 0xFF94A3B8);
-                    textPaint.setLetterSpacing(0.18f);
-                    c.drawText("MAX", cx, cy + u * 0.39f, textPaint);
+                    textPaint.setTextSize(u * 0.36f);
+                    textPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL));
+                    textPaint.setColor(Color.WHITE);
+                    textPaint.setLetterSpacing(0.06f);
+                    c.drawText("max", cx, cy + u * 0.41f, textPaint);
                     textPaint.setLetterSpacing(0f);
                 } else if (brand == 3) {
                     // YouTube crisp red rounded badge + centered white play triangle
@@ -2005,9 +2210,9 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                     tri.close();
                     c.drawPath(tri, fill);
                 } else if (brand == 4) {
-                    // Web Browser globe matching top-bar crisp cyan vector linework
+                    // Web Browser globe in crisp white over cyan tile
                     float r = u * 0.41f;
-                    stroke.setColor(CYAN);
+                    stroke.setColor(Color.WHITE);
                     stroke.setStrokeWidth(Math.max(2f, u * 0.075f));
                     c.drawCircle(cx, cy, r, stroke);
                     c.drawOval(new RectF(cx - r * 0.48f, cy - r, cx + r * 0.48f, cy + r), stroke);
@@ -2074,6 +2279,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER_HORIZONTAL);
         col.setBackground(brushedPodBg(24));
+        col.setClipToOutline(true);
         col.setPadding(dp(4), dp(5), dp(4), dp(5));
 
         int glyphFg = isLight ? 0xFF334155 : 0xFFCBD5E1;
@@ -2131,7 +2337,7 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         listBtn.setSingleLine(true);
         listBtn.setOnLongClickListener(v -> {
             haptic(v);
-            setMediaDeckActive(true);
+            setNumPadExpanded(false);
             return true;
         });
         botRow.addView(listBtn, weightLp(0, 1f, dp(3)));
@@ -2274,14 +2480,30 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
         };
     }
 
-    private GradientDrawable brushedPodBg(int radiusDp) {
+    private Drawable brushedPodBg(int radiusDp) {
         int[] cols = isLight
                 ? new int[]{0xFFF8FAFC, 0xFFE2E8F0, 0xFFF1F5F9}
-                : new int[]{0xFF232F47, 0xFF131A29, 0xFF1D273C};
-        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR, cols);
-        d.setCornerRadius(dp(radiusDp));
-        d.setStroke(dp(1), STROKE);
-        return d;
+                : new int[]{0xFF282E3A, 0xFF475060, 0xFF232833};
+        GradientDrawable base = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, cols);
+        base.setCornerRadius(dp(radiusDp));
+        base.setStroke(dp(1), isLight ? STROKE : 0xFF5A6375);
+
+        int sz = 128;
+        Bitmap tex = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888);
+        Canvas tc = new Canvas(tex);
+        Paint tp = new Paint();
+        tp.setStrokeWidth(1.2f);
+        int seed = 4242;
+        for (int x = 0; x < sz; x += 2) {
+            seed = seed * 1103515245 + 12345;
+            int v = (seed >>> 16) & 0xFF;
+            tp.setColor((v & 1) == 0 ? 0x10FFFFFF : 0x14000000);
+            tc.drawLine(x, 0, x, sz, tp);
+        }
+        android.graphics.drawable.BitmapDrawable grain = new android.graphics.drawable.BitmapDrawable(getResources(), tex);
+        grain.setTileModeXY(Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+        android.graphics.drawable.LayerDrawable ld = new android.graphics.drawable.LayerDrawable(new Drawable[]{base, grain});
+        return ld;
     }
 
     private RippleDrawable sculptedCapBg(int radiusDp) {
@@ -2538,6 +2760,19 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
                     c.drawArc(arc1, -55f, 110f, false, stroke);
                     RectF arc2 = new RectF(cx + r * 0.08f, cy - r * 0.78f, cx + r * 0.88f, cy + r * 0.78f);
                     c.drawArc(arc2, -55f, 110f, false, stroke);
+                } else if (type == IC_MODES) {
+                    float innerR = r * 0.38f;
+                    float bodyR = r * 0.66f;
+                    c.drawCircle(cx, cy, innerR, stroke);
+                    c.drawCircle(cx, cy, bodyR, stroke);
+                    for (int k = 0; k < 8; k++) {
+                        double ang = Math.PI / 4.0 * k;
+                        float x1 = cx + (float) Math.cos(ang) * (bodyR + 1f);
+                        float y1 = cy + (float) Math.sin(ang) * (bodyR + 1f);
+                        float x2 = cx + (float) Math.cos(ang) * (r * 0.94f);
+                        float y2 = cy + (float) Math.sin(ang) * (r * 0.94f);
+                        c.drawLine(x1, y1, x2, y2, stroke);
+                    }
                 }
             }
 
@@ -2560,12 +2795,11 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     }
 
     private void styleModeTab(TextView t, boolean active) {
-        t.setTextColor(active ? TEXT : TEXT_DIM);
+        t.setTextColor(active ? CYAN : TEXT_DIM);
         if (active) {
-            GradientDrawable d = new GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM, new int[]{MODE_ACT_TOP, MODE_ACT_BOT});
-            d.setCornerRadius(dp(16));
-            d.setStroke(dp(1), MODE_ACT_STROKE);
+            GradientDrawable d = new GradientDrawable();
+            d.setColor(isLight ? MODE_ACT_TOP : 0xFF1E2636);
+            d.setCornerRadius(dp(18));
             t.setBackground(d);
         } else {
             t.setBackground(null);
@@ -2581,10 +2815,14 @@ public final class MainActivity extends Activity implements WebOsClient.Callback
     }
 
     private RippleDrawable gradRippleBg(int topColor, int botColor, int radiusDp) {
+        return gradRippleOutlinedBg(topColor, botColor, STROKE, radiusDp);
+    }
+
+    private RippleDrawable gradRippleOutlinedBg(int topColor, int botColor, int strokeColor, int radiusDp) {
         GradientDrawable content = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM, new int[]{topColor, botColor});
         content.setCornerRadius(dp(radiusDp));
-        content.setStroke(dp(1), STROKE);
+        content.setStroke(dp(1), strokeColor);
         GradientDrawable mask = new GradientDrawable();
         mask.setColor(Color.WHITE);
         mask.setCornerRadius(dp(radiusDp));

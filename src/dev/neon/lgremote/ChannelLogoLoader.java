@@ -144,8 +144,14 @@ public final class ChannelLogoLoader {
     }
 
     public void loadAppIcon(String appId, String tvIconUrl, Listener listener) {
+        loadAppIcon(appId, "", tvIconUrl, listener);
+    }
+
+    public void loadAppIcon(String appId, String label, String tvIconUrl, Listener listener) {
         final String norm = normalize(appId);
-        if (norm.isEmpty() || tvIconUrl == null || !tvIconUrl.startsWith("http")) return;
+        final String fallbackUrl = resolveFallbackAppIconUrl(appId, label);
+        final String primaryUrl = (tvIconUrl != null && tvIconUrl.startsWith("http")) ? tvIconUrl : fallbackUrl;
+        if (norm.isEmpty() || (primaryUrl == null || !primaryUrl.startsWith("http"))) return;
         final String key = "_app_" + norm;
 
         Bitmap cached = loadCachedKey(key);
@@ -162,7 +168,10 @@ public final class ChannelLogoLoader {
                 if (again != null) {
                     result = again;
                 } else {
-                    Bitmap raw = downloadBitmap(tvIconUrl);
+                    Bitmap raw = downloadBitmap(primaryUrl);
+                    if (raw == null && fallbackUrl != null && !fallbackUrl.equals(primaryUrl)) {
+                        raw = downloadBitmap(fallbackUrl);
+                    }
                     if (raw != null) {
                         Bitmap scaled = scaleBitmap(trimMargins(raw), 512);
                         memCache.put(key, scaled);
@@ -174,6 +183,33 @@ public final class ChannelLogoLoader {
                 finishInFlight(key, result);
             }
         });
+    }
+
+    private static String resolveFallbackAppIconUrl(String rawId, String rawLabel) {
+        String id = rawId == null ? "" : rawId.toLowerCase(java.util.Locale.US);
+        String lbl = rawLabel == null ? "" : rawLabel.toLowerCase(java.util.Locale.US);
+        if (id.contains("jellyfin") || id.contains("litefin") || lbl.contains("jellyfin") || lbl.contains("litefin")) {
+            return "https://raw.githubusercontent.com/selfhst/icons/main/png/jellyfin.png";
+        }
+        if (id.contains("hbo") || id.contains("wbd") || lbl.contains("hbo") || lbl.equals("max")) {
+            return "https://raw.githubusercontent.com/selfhst/icons/main/png/hbo-max.png";
+        }
+        if (id.contains("youtube") || lbl.contains("youtube")) {
+            return "https://raw.githubusercontent.com/selfhst/icons/main/png/youtube.png";
+        }
+        if (id.contains("browser") || lbl.contains("browser")) {
+            return "https://raw.githubusercontent.com/walkxcode/dashboard-icons/main/png/chrome.png";
+        }
+        if (id.contains("netflix") || lbl.contains("netflix")) {
+            return "https://raw.githubusercontent.com/walkxcode/dashboard-icons/main/png/netflix.png";
+        }
+        if (id.contains("plex") || lbl.contains("plex")) {
+            return "https://raw.githubusercontent.com/walkxcode/dashboard-icons/main/png/plex.png";
+        }
+        if (id.contains("kodi") || lbl.contains("kodi")) {
+            return "https://raw.githubusercontent.com/walkxcode/dashboard-icons/main/png/kodi.png";
+        }
+        return null;
     }
 
     private boolean enqueueInFlight(String key, Listener listener) {

@@ -16,6 +16,28 @@ Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, Android
 
 ---
 
+## Agent Handoff & Current State
+
+- **Official Project Directory**: `/Users/catalin/Downloads/LG Magic`
+- **Git Remote & HEAD**: `origin` → `https://github.com/caniculabv/lg-magic-remote.git`, branch `main` at `92b4d0a` (`tag: v2.4`)
+- **Build & Deploy Commands**:
+  ```bash
+  ./build.sh
+  adb -s R5CY90ZG1RJ install -r lg-remote.apk
+  ```
+  *(Latest verified build: `lg-remote.apk` = `202049 bytes / 197.3 KB`, installed on `SM_S937B` / `R5CY90ZG1RJ`.)*
+
+### Uncommitted Local Changes Ready for Next Iteration (`v2.5`)
+- **`src/dev/neon/lgremote/MainActivity.java`**:
+  - **Decluttered Layout**: Collapsed `3×4` keypad into a compact `123 | LIST | MUTE` bar (`buildCompactMidBar`, `setNumPadExpanded`), removed the outer D-Pad card border, and merged the bottom rows into a single frosted dock (`dp(8)` padding, `24dp` radius).
+  - **Brushed Metal & Wheel Proportions**: Added procedural vertical brushed-metal grain on `VOL`/`CH` rockers (`brushedPodBg`), concentric lathe-brushed grooves on `MagicWheelView`, `r * 0.48f` dark navy inner well (`0xFF151F30`), `r * 0.088f × r * 0.355f` slim crimson roller with 13 ridges, and solid color-coded `powerBtn` (`stylePowerBtn`).
+  - **Transparent `D-PAD | TOUCHPAD` Pill**: Transparent outlined track (`220dp`), center `|` divider, and `#1E2636` active pill with `CYAN` text.
+  - **Bundled `.icns` App Icons**: `64dp` square tiles in the bottom dock mapped via `resolveBundledAppIconRes` to `res/drawable-nodpi/ic_app_{jellyfin,hbo,youtube,browser}.png` alongside the `Inputs & Modes` gear tile (`showUnifiedModesDialog`).
+- **`src/dev/neon/lgremote/ChannelLogoLoader.java`**: Added `resolveFallbackAppIconUrl` PNG fallbacks in `loadAppIcon` for other TV apps.
+- **`res/drawable-nodpi/`**: `256×256` PNGs converted from user-supplied `.icns` files (`ic_app_browser.png`, `ic_app_hbo.png`, `ic_app_jellyfin.png`, `ic_app_youtube.png`).
+
+---
+
 ## Screenshots
 
 ### Remote Deck, Keypad, Magic Wheel & Touchpad
