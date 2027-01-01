@@ -3,3 +3,5 @@ build/
 *.idsig
 *.keystore
 .DS_Store
+tools/.venv/
+tools/staged_icons/

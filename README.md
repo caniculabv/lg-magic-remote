@@ -2,15 +2,15 @@
 
 # LG Magic
 
-**Zero-bloat (`~93 KB`) native Android remote & 12-hour Electronic Program Guide (EPG) for LG webOS TVs.**  
+**Zero-bloat (`817.8 KB`) native Android remote & 12-hour Electronic Program Guide (EPG) for LG webOS TVs.**  
 Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, AndroidX, or external dependencies.
 
-[![Version](https://img.shields.io/badge/release-v2.4-0A84FF?style=flat-square)](https://github.com/caniculabv/lg-magic-remote/releases/tag/v2.4)
-[![APK Size](https://img.shields.io/badge/APK-~93%20KB-16A34A?style=flat-square)](#build--install)
+[![Version](https://img.shields.io/badge/release-v2.5-0A84FF?style=flat-square)](https://github.com/caniculabv/lg-magic-remote/releases/tag/v2.5)
+[![APK Size](https://img.shields.io/badge/APK-817.8%20KB-16A34A?style=flat-square)](#build--install)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026%E2%80%9335)-3DDC84?style=flat-square)](#build--install)
 [![Stack](https://img.shields.io/badge/Dependencies-Zero%20(Pure%20Java)-64748B?style=flat-square)](#project-structure)
 
-[Screenshots](#screenshots) • [Features](#features) • [What's New in v2.4](#whats-fixed--newly-implemented-v24) • [Project Structure](#project-structure) • [Build & Install](#build--install) • [Setup](#first-time-tv-setup)
+[Screenshots](#screenshots) • [Features](#features) • [What's New in v2.5](#whats-fixed--newly-implemented-v25) • [Project Structure](#project-structure) • [Build & Install](#build--install) • [Setup](#first-time-tv-setup)
 
 </div>
 
@@ -19,45 +19,41 @@ Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, Android
 ## Agent Handoff & Current State
 
 - **Official Project Directory**: `/Users/catalin/Downloads/LG Magic`
-- **Git Remote & HEAD**: `origin` → `https://github.com/caniculabv/lg-magic-remote.git`, branch `main` at `92b4d0a` (`tag: v2.4`)
+- **Git Remote & HEAD**: `origin` → `https://github.com/caniculabv/lg-magic-remote.git`, branch `main` (`v2.5`)
 - **Build & Deploy Commands**:
   ```bash
   ./build.sh
   adb -s R5CY90ZG1RJ install -r lg-remote.apk
   ```
-  *(Latest verified build: `lg-remote.apk` = `202049 bytes / 197.3 KB`, installed on `SM_S937B` / `R5CY90ZG1RJ`.)*
-
-### Uncommitted Local Changes Ready for Next Iteration (`v2.5`)
-- **`src/dev/neon/lgremote/MainActivity.java`**:
-  - **Decluttered Layout**: Collapsed `3×4` keypad into a compact `123 | LIST | MUTE` bar (`buildCompactMidBar`, `setNumPadExpanded`), removed the outer D-Pad card border, and merged the bottom rows into a single frosted dock (`dp(8)` padding, `24dp` radius).
-  - **Brushed Metal & Wheel Proportions**: Added procedural vertical brushed-metal grain on `VOL`/`CH` rockers (`brushedPodBg`), concentric lathe-brushed grooves on `MagicWheelView`, `r * 0.48f` dark navy inner well (`0xFF151F30`), `r * 0.088f × r * 0.355f` slim crimson roller with 13 ridges, and solid color-coded `powerBtn` (`stylePowerBtn`).
-  - **Transparent `D-PAD | TOUCHPAD` Pill**: Transparent outlined track (`220dp`), center `|` divider, and `#1E2636` active pill with `CYAN` text.
-  - **Bundled `.icns` App Icons**: `64dp` square tiles in the bottom dock mapped via `resolveBundledAppIconRes` to `res/drawable-nodpi/ic_app_{jellyfin,hbo,youtube,browser}.png` alongside the `Inputs & Modes` gear tile (`showUnifiedModesDialog`).
-- **`src/dev/neon/lgremote/ChannelLogoLoader.java`**: Added `resolveFallbackAppIconUrl` PNG fallbacks in `loadAppIcon` for other TV apps.
-- **`res/drawable-nodpi/`**: `256×256` PNGs converted from user-supplied `.icns` files (`ic_app_browser.png`, `ic_app_hbo.png`, `ic_app_jellyfin.png`, `ic_app_youtube.png`).
+  *(Latest verified build: `lg-remote.apk` = `837431 bytes / 817.8 KB`, installed on `SM_S937B` / `R5CY90ZG1RJ`.)*
 
 ---
 
 ## Screenshots
 
-### Remote Deck, Keypad, Magic Wheel & Touchpad
+### Remote Deck, Keypad, Magic Wheel, Touchpad & Extra Controls
 
 <table>
   <tr>
-    <td align="center" width="33%">
-      <img src="screenshots/remote-dark.png" width="240" alt="LG Magic Remote Deck in Dark Mode" /><br />
+    <td align="center" width="25%">
+      <img src="screenshots/remote-dark.png" width="210" alt="LG Magic Remote Deck in Dark Mode" /><br />
       <strong>Remote Deck (Dark)</strong><br />
-      <sub>WoL ready, cached <code>LAST</code> show, brushed <code>VOL</code>/<code>CH</code> rockers, <code>3×4</code> pad &amp; slim crimson wheel</sub>
+      <sub>Live OLED banner, brushed <code>VOL</code>/<code>CH</code> rockers, <code>D-PAD | TOUCHPAD | EXTRA</code> &amp; crimson wheel</sub>
     </td>
-    <td align="center" width="33%">
-      <img src="screenshots/remote-light.png" width="240" alt="LG Magic Remote Deck in Light Mode" /><br />
-      <strong>Remote Deck (Light)</strong><br />
-      <sub>Frosted Light palette, anchored <code>D-PAD | TOUCHPAD</code> pill, brushed metallic wheel &amp; vector app pills</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="screenshots/touchpad-dark.png" width="240" alt="LG Magic Pointer Touchpad Mode" /><br />
+    <td align="center" width="25%">
+      <img src="screenshots/touchpad-dark.png" width="210" alt="LG Magic Pointer Touchpad Mode" /><br />
       <strong>Magic Touchpad</strong><br />
       <sub>Pointer cursor pad with drag-to-move, tap-to-click &amp; haptic 2-finger scroll</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="screenshots/extra-dark.png" width="210" alt="LG Magic Extra Controls Grid" /><br />
+      <strong>Extra Controls</strong><br />
+      <sub><code>RED/GREEN/YELLOW/BLUE</code>, <code>ALL APPS</code>, <code>AUDIO</code>, <code>PICTURE</code>, <code>INPUTS</code> &amp; <code>OPEN URL</code></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="screenshots/remote-light.png" width="210" alt="LG Magic Remote Deck in Light Mode" /><br />
+      <strong>Remote Deck (Light)</strong><br />
+      <sub>Frosted Light palette with full Day/Night parity &amp; crisp metallic wheel</sub>
     </td>
   </tr>
 </table>
@@ -84,27 +80,41 @@ Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, Android
 ## Features
 
 - **Instant Wi-Fi Control & Automatic DHCP Recovery**: Pure-Java RFC 6455 WebSocket client (`ws://:3000` with automatic `wss://:3001` TLS fallback), Magic Pointer socket support, and Wi-Fi-bound UDP multicast SSDP auto-discovery (`239.255.255.250:1900`, `ST: urn:lge-com:service:webos-second-screen:1`) that recovers seamlessly if the router reassigns your TV's DHCP IP.
-- **Compact `64dp` Live Channel & Show Banner**: Displays the active/last channel, show schedule, and status pill with centered channel number (`LIVE` / `LAST` / `SWITCH`), paired with marginless Dark-Mode-adapted HD channel logos. Tapping the banner while inside an app or HDMI input switches straight back to Live TV.
-- **Ergonomic Control Deck**:
-  - Slim brushed `VOL` (`+ / −`) and `CH` (`▲ / ▼`) rockers flanking a context-aware center deck: frosted stadium-pill `3×4` numeric keypad (`1–9` and **`LIST` | `0` | `MUTE`**) during Live TV, automatically swapping to a **Media Transport Deck** (`PLAY`, `PAUSE`, `REW`, `STOP`, `FF`, `MUTE`, `123`) when streaming apps or HDMI inputs are active (plus long-press `LIST` to switch manually).
-  - Switchable between the 4-way metallic D-Pad (`OK` + slim crimson ribbed scroll wheel + corner **`HOME`**, **`MENU`**, **`BACK`**, **`EXIT`** tiles) and a hairline-bordered Magic Pointer Touchpad (with Android API 29+ edge Back-gesture exclusion) via the **`D-PAD | TOUCHPAD`** pill permanently anchored below.
-- **Hardware Volume Key Mapping**: Intercepts physical phone Volume Up, Volume Down, and Volume Mute keys in the foreground via `dispatchKeyEvent` (across Remote, Touchpad, Keyboard, and EPG) to control TV audio directly with repeat throttling and haptic feedback.
-- **Unified Vector Quick Apps & Input/Picture/Sound Quick Strip**: Native-DPI vector brand marks (`Jellyfin`, `HBO Max`, `YouTube`, `Web Browser`), plus a bottom 3-pill strip (**`Inputs`** | **`Picture`** | **`Sound`**) with 1-tap frosted picker sheets (`ssap://tv/switchInput`, Picture Modes like *Filmmaker Mode* / *Game Optimizer*, and Audio Output like *TV Speaker* / *HDMI ARC* / *Bluetooth*) and long-press instant toggles.
+- **Recessed `68dp` OLED Now-Playing Banner & Inline HUD**: Displays live TV channel, non-truncating current EPG programme title + `HH:mm–HH:mm` hours + `2.5dp` hairline progress bar, **LAN Jellyfin Now Playing** (`/Sessions` with `Authorization: MediaBrowser`, poster art, remaining time & Settings dialog), HDMI/app context, Screen Off/Standby status, and dominant-color ambient radial glow. Includes **Swipe-to-Live-TV** parallax underlay with API 29+ right-edge Back-gesture exclusion and a zero-jump inline temporary HUD overlay for volume, mute, digits, screen state, and shared links.
+- **Zero-Jump Center Deck & Persistent `D-PAD | TOUCHPAD` Toggle**:
+  - Brushed-metal `VOL` (`+ / −`) and `CH` (`▲ / ▼`) rockers lock the fixed-height center deck containing a shared `34dp` **`D-PAD | TOUCHPAD`** segmented toggle permanently anchored at the bottom across both **Default Utility** (`INFO | SUB | SCREEN OFF`, `123 | LIST | MUTE`, `◀◀ | ▶‖ | ▶▶`) and **Media Transport** (`PLAY | PAUSE`, `REW | STOP | FF`, `MUTE | 123`) modes.
+  - Expanding `123` cross-fades cleanly over the full 4-row center deck using matching `12dp` 3D bevel keycaps (`UiMaterials`), with a `HOLD ✕` micro-caption on `0` and Back-button collapse support.
+  - Switchable between the 4-way metallic D-Pad (`OK` + slim crimson ribbed scroll wheel + corner **`HOME`**, **`MENU`**, **`BACK`**, **`EXIT`** tiles) and a hairline-bordered Magic Pointer Touchpad (with Android API 29+ edge Back-gesture exclusion).
+- **Share-to-TV (`ACTION_SEND`)**: Share any `http://` / `https://` link directly from other Android apps. YouTube URLs (`watch`, `youtu.be`, `shorts`, `live`, preserving `t`/`start` timestamps) deep-link directly into the TV's YouTube app; all other links open via `ssap://system.launcher/open`. If the TV is off/in standby, LG Magic automatically queues the link (`20s` expiry), wakes the TV via Wake-on-LAN, and dispatches it on connection.
+- **Hardware Volume Key Mapping**: Intercepts physical phone Volume Up, Volume Down, and Volume Mute keys in the foreground via `dispatchKeyEvent` (across Remote, Touchpad, Keyboard, and EPG) to control TV audio directly with repeat throttling, HDMI-ARC awareness, and haptic feedback.
+- **150 Bundled App Icons, Dynamic 4-Slot Dock & Unified Modes Sheet**: Includes 150 real high-resolution `256×256` WebP app icons (`AppIconResolver` 3-tier engine: 150 bundled icons → live TV `largeIcon` composited on `iconColor` with disk cache → procedural monogram fallback), a persistent customizable 4-slot Bottom Dock with auto-detection from your TV's `listLaunchPoints`, long-press slot replacement & Open URL, Settings Dock Manager, searchable `ALL APPS` picker, and the **Inputs & Modes** sheet (`ssap://tv/switchInput`, Picture Modes, and Audio Output).
 - **Home Screen App Icon Shortcuts**: Native `ShortcutManager` dynamic launcher shortcuts (long-press the **LG Magic** app icon to wake the TV if asleep and launch Jellyfin, HBO Max, YouTube, Netflix, Kodi, or Browser directly via `ssap://system.launcher/launch`).
 - **Auto-Populating Phone Keyboard (IME)**: Subscribed to `ssap://com.webos.service.ime/registerRemoteKeyboard`—automatically opens the input bar and calls `InputMethodManager.showSoftInput()` whenever a TV text box focuses, forwarding keystrokes via `insertText`, `deleteCharacters`, and `sendEnterKey`, and closing cleanly on blur.
-- **Full-Page 12-Hour EPG Guide (Works Even With TV Off)**:
-  - Stream-parses cached XMLTV schedules (`epg_ripper_RO1.xml.gz` + `epg_ripper_HU1.xml.gz`, `2h` TTL, `24h` RAM horizon) alongside live TV SSAP channel/program queries.
+- **Universal Multi-Country 12-Hour EPG Guide (Works Even With TV Off)**:
+  - Configurable **EPG Guide Region** selector (accessible from Settings or by tapping the region badge in the EPG header) supporting **41 countries** (auto-detected from device locale, with RO+HU preserved for existing setups), optional **Secondary Country** feed, and optional **Custom XMLTV URL** (auto-detecting GZIP `.xml.gz` vs plain `.xml` via magic bytes).
+  - Eagerly warms cached XMLTV schedules off disk (`2h` TTL, `24h` RAM horizon, UTC-to-local timezone accuracy) before refreshing stale feeds, pushing instant updates to both the EPG screen and Live TV OLED banner via registered listeners.
   - Displays `NOW` elapsed progress bars, next-up preview, remaining 12-hour show counts, search by name/number, `HD` filter, `NOW` jump, and expandable 12-hour schedule drawer.
-  - Instant channel tuning (`ssap://tv/openChannel`) and **Wake-Into-Channel** via Wake-on-LAN (`WAKE & WATCH`).
-- **HD Broadcast Logos & Aliases**: Multi-source pipeline (`ChannelLogoLoader` + XMLTV icons + `iptv-org/database`) up to `512px` with margin trimming, Dark-Mode ink adaptation, `32 MB` `LruCache`, 4-thread parallel downloader, and cable alias normalization (`ChannelAliases`).
+  - Instant channel tuning (`ssap://tv/openChannel`), **Wake-Into-Channel** via Wake-on-LAN (`WAKE & WATCH`), and two-phase **Auto-Wake & Watch** scheduling with optional end-of-programme **Screen Off** or **Power Off** (`setAlarmClock` + `shortService` + 15s `Keep Watching` grace alert; `END` phase never sends Wake-on-LAN).
+- **Universal HD Broadcast Logos & Aliases**: Multi-source pipeline (`ChannelLogoLoader` + XMLTV `<icon src>` registration + country-ranked `iptv-org/database`) up to `512px` with margin trimming, Dark-Mode ink adaptation, `32 MB` `LruCache`, `20 MB` disk cache, 4-thread parallel downloader, and international cable alias normalization (`ChannelAliases`, keeping `+1` timeshift channels distinct).
 - **Persistent Lockscreen & Background Keepalive**: Keeps TV SSAP & pointer WebSockets open when switching apps or locking the phone via `TvKeepAliveService` (`remoteMessaging` foreground service + `WifiLock`) and 20s WebSocket `PING` keepalives, recovering cleanly on unlock.
-- **Full Press & Wheel Haptics**: Immediate `ACTION_DOWN` press feedback across controls plus `CLOCK_TICK` detents on scroll-wheel and two-finger touchpad scrolling.
-- **Wake-on-LAN & Wake-Into-App**: Color-coded Power button (**Blue** TV off, **Green** waking/connecting, **Red** connected). Tapping any app, home-screen shortcut, HDMI input, or EPG channel while off wakes the TV and launches/tunes automatically.
-- **Adaptive Day/Night Theme & Monochrome Icon**: Follows system Dark/Light mode (`minSdk 26`, `targetSdk 35` edge-to-edge) with dark (`#0E1014`), light (`#F1F5F9`), and Android `<monochrome>` adaptive launcher icons.
+- **Full Press, Wheel Haptics & Optional SoundPool Click**: Tactile key-travel physics (`UiMaterials`), semantic Android haptics (`CONFIRM`, `REJECT`, `TOGGLE_ON/OFF`, `PRIMITIVE_LOW_TICK`), and an optional synthesized 8ms mechanical micro-click.
+- **Wake-on-LAN & Wake-Into-App/Channel/Link**: Color-coded Power button (**Blue** TV off, **Green** waking/connecting, **Red** connected). Tapping any app, home-screen shortcut, HDMI input, EPG channel, or sharing a URL while off wakes the TV and executes automatically.
+- **Adaptive Day/Night Theme & Monochrome Icon**: Full Light/Dark Mode parity (`minSdk 26`, `targetSdk 35` edge-to-edge) with dark (`#0D1015`), light (`#F1F5F9`), and Android `<monochrome>` adaptive launcher icons.
 
 ---
 
-## What's Fixed & Newly Implemented (v2.4)
+## What's Fixed & Newly Implemented (v2.5)
+
+- **Live Programme Auto-Off Timer (`EpgScheduleManager`, `EpgScheduleService`, `EpgViewController`)**: Arm a **Power Off** or **Screen Off** timer directly on any **currently airing** programme from the EPG 12h drawer. Runs channel-agnostically at the programme's original `endMs` with a 15s `Keep Watching` grace alert, skips Phase 1 (`START`), never sends Wake-on-LAN in Phase 2 (`END`), and shows armed indicators on the collapsed channel row, filter count pill, and **Scheduled Watches** dialog.
+- **Two-Phase EPG Auto-Wake & Watch (`EpgScheduleManager`, `EpgScheduleService`, `EpgWakeReceiver`)**: Schedule upcoming programmes to wake the TV via WoL, tune automatically, and optionally power off or blank the screen when the programme ends using Doze-safe `AlarmManager.setAlarmClock` + `shortService`.
+- **150 Bundled App Icons & `D-PAD | TOUCHPAD | EXTRA` Deck (`AppIconResolver`, `MainActivity`)**: Added 150 bundled `256×256` WebP app icons with 3-tier resolution (bundled → live TV `largeIcon` → monogram fallback), plus the `EXTRA` deck for color keys, `ALL APPS`, `TV SETUP`, `AUDIO`, `PICTURE`, `OPEN URL`, `KEYBOARD`, `LAST CH`, and `INPUTS`.
+- **Unified `123` Keypad Geometry & Clear Exit Affordance (`MainActivity`, `UiMaterials`)**: Replaced pill ovals with crisp `12dp` 3D bevel keycaps matching the default deck in both Dark & Light Mode, added a subtle `HOLD ✕` micro-caption beneath `0`, and wired `onBackPressed()` to collapse `123` mode before exiting.
+- **Live TV OLED Banner EPG Fix (`MainActivity`, `XmltvGuideLoader`, `ChannelAliases`, `WebOsClient`)**: Converted `XmltvGuideLoader` to support persistent multi-listener updates and disk-first cache warming before stale network refreshes, added glued-suffix normalization (`HD`/`UHD`/`FHD`/`SD`) and spaceless timezone parsing, split Line 2 into a title + non-truncating right-aligned `HH:mm–HH:mm` layout with `2.5dp` hairline progress bar, retried empty-`appId` Live TV subscriptions, and fixed the Settings EPG cache path.
+- **Share-to-TV (`ACTION_SEND`) (`AndroidManifest.xml`, `MainActivity`, `WebOsClient`)**: Accepts `text/plain` shares on cold and warm `singleTask` launches, extracts URLs, deep-links YouTube URLs (`watch`, `youtu.be`, `shorts`, `live` + `t`/`start`), routes other URLs to `ssap://system.launcher/open`, and auto-queues with Wake-on-LAN (`20s` expiry) if the TV is in standby.
+- **Dynamic About Version (`MainActivity`)**: Reads `versionName` dynamically from `PackageManager` (`v2.5`).
+
+<details>
+<summary><strong>Previous Release Notes (v2.4)</strong></summary>
 
 ### Newly Implemented
 - **Bottom Input • Picture • Sound Quick-Toggle Strip (`MainActivity`, `WebOsClient`)**: Replaced the bottom HDMI-only pills with a frosted 3-pill strip (**`Inputs`** | **`Picture`** | **`Sound`**) synced live with TV state. Tap any pill for a frosted picker (`Live TV` + all HDMI inputs via `ssap://tv/switchInput`, Picture Modes via `ssap://settings/setSystemSettings`, and Audio Outputs via `ssap://audio/changeSoundOutput` with multi-version fallbacks), or long-press for instant 1-step toggles (**Live TV ↔ HDMI**, **Filmmaker Mode ↔ Game Optimizer**, **TV Speaker ↔ HDMI ARC**).
@@ -168,17 +178,22 @@ Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, Android
 
 ## Project Structure
 
-- [`AndroidManifest.xml`](AndroidManifest.xml) — App metadata (`v2.4`), foreground-service permissions, and `singleTask` launcher activity (`dev.neon.lgremote`)
-- [`src/dev/neon/lgremote/MainActivity.java`](src/dev/neon/lgremote/MainActivity.java) — Adaptive Dark/Light UI, Remote/EPG stack, context-aware `3×4` / Media Deck, bottom Input/Picture/Sound strip, `ShortcutManager` integration, auto-IME bar, `MagicWheelView`, edge-protected Touchpad, and hardware volume routing
-- [`src/dev/neon/lgremote/WebOsClient.java`](src/dev/neon/lgremote/WebOsClient.java) — SSAP protocol, Picture/Sound mode RPCs, EPG/channel RPCs, audio sync, Wake-on-LAN, wake-into-app/channel queue, and DHCP IP recovery
+- [`AndroidManifest.xml`](AndroidManifest.xml) — App metadata (`v2.5`), foreground-service permissions, `ACTION_SEND` share filter, and `singleTask` launcher activity (`dev.neon.lgremote`)
+- [`src/dev/neon/lgremote/MainActivity.java`](src/dev/neon/lgremote/MainActivity.java) — Adaptive Dark/Light UI, recessed `68dp` OLED Now-Playing banner, Swipe-to-Live-TV, inline HUD, shared `D-PAD | TOUCHPAD` center deck (`12dp` bevel `123` + utility + media transport), Share-to-TV intake, `ShortcutManager`, auto-IME bar, `MagicWheelView`, edge-protected Touchpad, and hardware volume routing
+- [`src/dev/neon/lgremote/UiMaterials.java`](src/dev/neon/lgremote/UiMaterials.java) — Shared 3D bevel keycaps, recessed OLED display surface, brushed-metal rockers, dominant-color extractor, swipe underlay, vector icons, key-travel physics, semantic haptics, and synthesized `SoundPool` micro-click
+- [`src/dev/neon/lgremote/JellyfinNowPlayingClient.java`](src/dev/neon/lgremote/JellyfinNowPlayingClient.java) — LAN Jellyfin `/Sessions` poller (`Authorization: MediaBrowser` header), poster loader, remaining-time tracking, and Settings configuration
+- [`src/dev/neon/lgremote/WebOsClient.java`](src/dev/neon/lgremote/WebOsClient.java) — SSAP protocol, YouTube/URL Share-to-TV router, Picture/Sound mode RPCs, EPG/channel RPCs, HDMI-ARC audio sync, Wake-on-LAN, wake-into-app/channel/link queue, and DHCP IP recovery
 - [`src/dev/neon/lgremote/SsdpDiscovery.java`](src/dev/neon/lgremote/SsdpDiscovery.java) — Wi-Fi-bound UDP multicast SSDP LAN discovery and Wake-on-LAN sender
 - [`src/dev/neon/lgremote/TvKeepAliveService.java`](src/dev/neon/lgremote/TvKeepAliveService.java) — `remoteMessaging` foreground service & `WifiLock` keeping TV sockets alive across screen locks
-- [`src/dev/neon/lgremote/EpgViewController.java`](src/dev/neon/lgremote/EpgViewController.java) — Searchable channel guide, HD filter, live 60s ticker, and 12-hour schedule drawer
-- [`src/dev/neon/lgremote/XmltvGuideLoader.java`](src/dev/neon/lgremote/XmltvGuideLoader.java) — Streaming `.xml.gz` XMLTV parser, 12-hour windowing, icon extraction, and offline guide cache
+- [`src/dev/neon/lgremote/EpgViewController.java`](src/dev/neon/lgremote/EpgViewController.java) — Searchable channel guide, HD/`HIDE SD` filters, live 60s ticker, 12-hour schedule drawer, and Auto-Wake & Auto Power/Screen Off scheduling dialogs
+- [`src/dev/neon/lgremote/EpgScheduleManager.java`](src/dev/neon/lgremote/EpgScheduleManager.java) — Two-phase persistent schedule store (`epg_scheduled_watches_v1`) and Doze-safe `AlarmManager.setAlarmClock` dual-alarm scheduler (`START` + optional `END`)
+- [`src/dev/neon/lgremote/EpgWakeReceiver.java`](src/dev/neon/lgremote/EpgWakeReceiver.java) — Internal alarm receiver launching `EpgScheduleService`, plus exported boot/update receiver that only re-arms alarms
+- [`src/dev/neon/lgremote/EpgScheduleService.java`](src/dev/neon/lgremote/EpgScheduleService.java) — `shortService` headless worker for Wake-on-LAN + channel tune (`START`) and 15s `Keep Watching` grace alert + no-WoL `turnOff`/`turnOffScreen` (`END`)
+- [`src/dev/neon/lgremote/XmltvGuideLoader.java`](src/dev/neon/lgremote/XmltvGuideLoader.java) — Streaming `.xml.gz` XMLTV parser, disk-first warming, multi-listener live refresh, 12-hour windowing, icon extraction, and offline guide cache
 - [`src/dev/neon/lgremote/ChannelLogoLoader.java`](src/dev/neon/lgremote/ChannelLogoLoader.java) — Real channel logo lookup, `32 MB` `LruCache`, 4-thread downloader, and trimmed PNG disk cache
-- [`src/dev/neon/lgremote/ChannelAliases.java`](src/dev/neon/lgremote/ChannelAliases.java) — Shared suffix stripping and cable channel alias normalization
+- [`src/dev/neon/lgremote/ChannelAliases.java`](src/dev/neon/lgremote/ChannelAliases.java) — Shared suffix stripping (spaced & glued) and cable channel alias normalization
 - [`src/dev/neon/lgremote/WsClient.java`](src/dev/neon/lgremote/WsClient.java) — Minimal RFC 6455 `ws://` / `wss://` WebSocket client with async writer thread & 20s PING keepalive
-- [`res/`](res/) — Adaptive Day/Night and monochrome launcher icon & styles
+- [`res/`](res/) — Adaptive Day/Night & monochrome launcher icon, styles, and optimized alpha WebP dock/icon drawables (`drawable-nodpi/`)
 - [`screenshots/`](screenshots/) — Application screenshots featured in this README
 - [`build.sh`](build.sh) & [`proguard-rules.pro`](proguard-rules.pro) — Direct `aapt2` + `javac` + `r8` + `zipalign` + `apksigner` build pipeline
 

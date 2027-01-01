@@ -1,6 +1,7 @@
 package dev.neon.lgremote;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -46,10 +47,21 @@ public final class ChannelLogoLoader {
     private static final String LOGOS_CSV = "https://raw.githubusercontent.com/iptv-org/database/master/data/logos.csv";
     private static final String CHANNELS_CSV = "https://raw.githubusercontent.com/iptv-org/database/master/data/channels.csv";
     private static final long INDEX_TTL_MS = 14L * 24 * 60 * 60 * 1000;
+    private static final String PREFS_NAME = "lg_remote_prefs";
+    private static final String PREF_LOGO_CACHE_VERSION = "logo_cache_version";
+    private static final int LOGO_CACHE_VERSION = 2;
+    private static final String ANTENA_3_CNN_RO_LOGO =
+            "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/romania/antena-3-cnn-ro.png";
+    private static final Map<String, String> DIRECT_OVERRIDES = new HashMap<>();
     private static final Map<String, String> DIRECT_FALLBACKS = new HashMap<>();
     private static final Map<Bitmap, Bitmap> DARK_ADAPTED_CACHE = new WeakHashMap<>();
 
     static {
+        DIRECT_OVERRIDES.put("antena3", ANTENA_3_CNN_RO_LOGO);
+        DIRECT_OVERRIDES.put("antena3hd", ANTENA_3_CNN_RO_LOGO);
+        DIRECT_OVERRIDES.put("antena3cnn", ANTENA_3_CNN_RO_LOGO);
+        DIRECT_OVERRIDES.put("antena3cnnhd", ANTENA_3_CNN_RO_LOGO);
+
         DIRECT_FALLBACKS.put("balcanmusictv", "https://yt3.googleusercontent.com/y_gJ7eazr8ckHb_pHsLGsQXOAfByuvyE4zorJ_lP-UHZJ89C3zuRbmP25gBwXrWfqCXzbhoIJA=s800-c-k-c0x00ffffff-no-rj");
         DIRECT_FALLBACKS.put("balcanmusic", "https://yt3.googleusercontent.com/y_gJ7eazr8ckHb_pHsLGsQXOAfByuvyE4zorJ_lP-UHZJ89C3zuRbmP25gBwXrWfqCXzbhoIJA=s800-c-k-c0x00ffffff-no-rj");
         DIRECT_FALLBACKS.put("fishingandhunting", "https://static.cinemagia.ro/img/tv_station/the-fishing-and-hunting-channel.jpg");
@@ -72,11 +84,19 @@ public final class ChannelLogoLoader {
     private final Set<String> missingKeys = new HashSet<>();
     private final Map<String, String> xmltvIcons = new HashMap<>();
     private Map<String, String> memoryIndex;
+    private volatile String preferredPrimaryIso = "RO";
+    private volatile String preferredSecondaryIso = "HU";
+    private volatile String indexedCountrySig = "";
 
     public ChannelLogoLoader(Context ctx) {
-        this.cacheDir = new File(ctx.getFilesDir(), "ch_logos_hd");
+        this.cacheDir = new File(ctx.getCacheDir(), "channel_logos");
         if (!cacheDir.exists()) cacheDir.mkdirs();
         this.indexFile = new File(ctx.getFilesDir(), "logo_index_v3.tsv");
+        SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (prefs.getInt(PREF_LOGO_CACHE_VERSION, 1) < LOGO_CACHE_VERSION) {
+            evictMatchingLogos("antena3");
+            prefs.edit().putInt(PREF_LOGO_CACHE_VERSION, LOGO_CACHE_VERSION).apply();
+        }
         File legacyDir = new File(ctx.getFilesDir(), "ch_logos");
         File legacyIdx = new File(ctx.getFilesDir(), "logo_index_v2.tsv");
         if (legacyDir.exists() || legacyIdx.exists()) {
@@ -87,12 +107,60 @@ public final class ChannelLogoLoader {
         }
     }
 
+    public void evictMatchingLogos(String substring) {
+        String match = substring == null ? "" : substring.toLowerCase(Locale.US);
+        File[] files = cacheDir.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                String name = f.getName().toLowerCase(Locale.US);
+                if (name.contains(match) || "_last.png".equals(name)) {
+                    f.delete();
+                }
+            }
+        }
+        memCache.evictAll();
+        synchronized (inFlight) {
+            missingKeys.clear();
+        }
+    }
+
+    public void clearMemoryCache() {
+        memCache.evictAll();
+        synchronized (inFlight) {
+            missingKeys.clear();
+        }
+    }
+
+    public void setPreferredCountries(String primaryIso2, String secondaryIso2) {
+        String p = primaryIso2 == null ? "" : primaryIso2.trim().toUpperCase(Locale.US);
+        String s = secondaryIso2 == null ? "" : secondaryIso2.trim().toUpperCase(Locale.US);
+        String nextSig = p + "|" + s;
+        this.preferredPrimaryIso = p;
+        this.preferredSecondaryIso = s;
+        if (!nextSig.equals(this.indexedCountrySig)) {
+            synchronized (indexLock) {
+                if (!nextSig.equals(this.indexedCountrySig)) {
+                    this.memoryIndex = null;
+                    this.indexedCountrySig = nextSig;
+                }
+            }
+        }
+    }
+
     public void registerXmltvIcons(Map<String, String> icons) {
         if (icons == null || icons.isEmpty()) return;
         synchronized (inFlight) {
             xmltvIcons.putAll(icons);
             missingKeys.clear();
         }
+    }
+
+    public void clearXmltvIcons() {
+        synchronized (inFlight) {
+            xmltvIcons.clear();
+            missingKeys.clear();
+        }
+        memCache.evictAll();
     }
 
     public void shutdown() {
@@ -325,11 +393,34 @@ public final class ChannelLogoLoader {
         try (FileOutputStream out = new FileOutputStream(target)) {
             bmp.compress(Bitmap.CompressFormat.PNG, 95, out);
         } catch (Exception ignored) {}
+        pruneDiskCacheIfNeeded();
+    }
+
+    private void pruneDiskCacheIfNeeded() {
+        File[] files = cacheDir.listFiles();
+        if (files == null || files.length < 20) return;
+        long total = 0L;
+        for (File f : files) total += f.length();
+        long cap = 20L * 1024L * 1024L;
+        if (total <= cap) return;
+        java.util.Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+        for (File f : files) {
+            if (total <= cap * 3 / 4) break;
+            if ("_last.png".equals(f.getName())) continue;
+            long len = f.length();
+            if (f.delete()) total -= len;
+        }
     }
 
     private List<String> lookupUrls(String channelName) {
         List<String> urls = new ArrayList<>(4);
         List<String> candidates = ChannelAliases.candidateKeys(channelName);
+        if ("RO".equals(preferredPrimaryIso)) {
+            for (String c : candidates) {
+                String u = DIRECT_OVERRIDES.get(c);
+                if (u != null && !u.isEmpty() && !urls.contains(u)) urls.add(u);
+            }
+        }
         synchronized (inFlight) {
             for (String c : candidates) {
                 String u = xmltvIcons.get(c);
@@ -412,13 +503,14 @@ public final class ChannelLogoLoader {
 
         Map<String, String> result = new HashMap<>();
         Map<String, Integer> resultRank = new HashMap<>();
-        // Seed direct channelId prefixes too (e.g. "TVRSport.ro" -> "tvrsport")
+        // Seed direct channelId prefixes dynamically prioritizing selected country
+        String pIsoLow = preferredPrimaryIso.toLowerCase(Locale.US);
         for (Map.Entry<String, String> e : idToUrl.entrySet()) {
             String chId = e.getKey();
             int dot = chId.indexOf('.');
             String base = dot > 0 ? chId.substring(0, dot) : chId;
-            boolean isRo = chId.toLowerCase(Locale.US).endsWith(".ro");
-            putRanked(result, resultRank, normalize(base), e.getValue(), isRo ? 10 : 2);
+            boolean isPri = !pIsoLow.isEmpty() && chId.toLowerCase(Locale.US).endsWith("." + pIsoLow);
+            putRanked(result, resultRank, normalize(base), e.getValue(), isPri ? 10 : 2);
         }
 
         try {
@@ -435,8 +527,8 @@ public final class ChannelLogoLoader {
                         String name = cols.get(1).trim();
                         String alts = cols.get(2).trim();
                         String country = cols.get(5).trim().toUpperCase(Locale.US);
-                        int rank = "RO".equals(country) ? 20
-                                : ("HU".equals(country) ? 10
+                        int rank = (!preferredPrimaryIso.isEmpty() && preferredPrimaryIso.equals(country)) ? 20
+                                : ((!preferredSecondaryIso.isEmpty() && preferredSecondaryIso.equals(country)) ? 12
                                 : (("GB".equals(country) || "US".equals(country) || "DE".equals(country)) ? 6
                                 : ("FR".equals(country) ? 4 : 3)));
                         putRanked(result, resultRank, normalize(name), url, rank);
@@ -512,19 +604,31 @@ public final class ChannelLogoLoader {
     }
 
     private static HttpURLConnection openGet(String urlStr, int timeoutMs) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setInstanceFollowRedirects(true);
-        conn.setConnectTimeout(timeoutMs);
-        conn.setReadTimeout(timeoutMs);
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; LGMagicRemote)");
-        return conn;
+        String cur = urlStr;
+        for (int hops = 0; hops < 4; hops++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(cur).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(Math.min(timeoutMs, 4000));
+            conn.setReadTimeout(timeoutMs);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; LGMagicRemote)");
+            int code = conn.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) return null;
+                cur = new URL(new URL(cur), loc).toString();
+                continue;
+            }
+            return conn;
+        }
+        return null;
     }
 
     private static Bitmap downloadBitmap(String urlStr) {
         HttpURLConnection conn = null;
         try {
-            conn = openGet(urlStr, 6000);
-            if (conn.getResponseCode() != 200) return null;
+            conn = openGet(urlStr, 5000);
+            if (conn == null || conn.getResponseCode() != 200) return null;
             try (InputStream in = conn.getInputStream()) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 byte[] buf = new byte[4096];
@@ -533,7 +637,15 @@ public final class ChannelLogoLoader {
                     out.write(buf, 0, n);
                 }
                 byte[] bytes = out.toByteArray();
-                return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
+                int sample = 1;
+                while (maxDim / sample > 512) sample *= 2;
+                opts.inSampleSize = sample;
+                return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
             }
         } catch (Exception e) {
             return null;
