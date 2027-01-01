@@ -16,19 +16,6 @@ Built 100% with pure Android platform APIs & Java — no Gradle, Kotlin, Android
 
 ---
 
-## Agent Handoff & Current State
-
-- **Official Project Directory**: `/Users/catalin/Downloads/LG Magic`
-- **Git Remote & HEAD**: `origin` → `https://github.com/caniculabv/lg-magic-remote.git`, branch `main` (`v2.5`)
-- **Build & Deploy Commands**:
-  ```bash
-  ./build.sh
-  adb -s R5CY90ZG1RJ install -r lg-remote.apk
-  ```
-  *(Latest verified build: `lg-remote.apk` = `837431 bytes / 817.8 KB`, installed on `SM_S937B` / `R5CY90ZG1RJ`.)*
-
----
-
 ## Screenshots
 
 ### Remote Deck, Keypad, Magic Wheel, Touchpad & Extra Controls
