@@ -1,0 +1,1184 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LG Magic v2.5 — Native Android Remote &amp; 12h EPG for LG webOS TVs</title>
+  <meta name="description" content="Fast, zero-dependency native Android remote and 12-hour offline EPG for LG webOS TVs. Pure Java (817.8 KB) with Magic Touchpad, scroll wheel, Auto-Wake/Auto-Off timers, 150 app icons, Jellyfin Now Playing, Share-to-TV, and Wake-on-LAN." />
+  <meta property="og:title" content="LG Magic v2.5 — Native Android Remote &amp; 12h EPG" />
+  <meta property="og:description" content="Zero-dependency pure-Java Android remote for LG webOS TVs. 817.8 KB APK with offline 12h TV guide, Live Auto-Off timers, Magic Touchpad, 150 app icons, and Wake-on-LAN." />
+  <meta property="og:image" content="https://caniculabv.github.io/lg-magic-remote/screenshots/remote-dark.png" />
+  <meta property="og:url" content="https://caniculabv.github.io/lg-magic-remote/" />
+  <meta property="og:type" content="website" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="theme-color" content="#0D1015" />
+  <style>
+    :root {
+      --bg: #0D1015;
+      --bg-elevated: #121720;
+      --surface: #151B25;
+      --surface-raised: #1D2533;
+      --line: rgba(148, 163, 184, 0.16);
+      --line-strong: rgba(148, 163, 184, 0.28);
+      --text: #F1F5F9;
+      --muted: #94A3B8;
+      --accent: #38BDF8;
+      --accent-ink: #082F49;
+      --crimson: #E11D48;
+      --live: #22C55E;
+      --amber: #F59E0B;
+      --bezel: #07090D;
+      --bezel-rim: rgba(255, 255, 255, 0.11);
+      --shadow-phone: 0 32px 80px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.06);
+      --code-bg: #090C11;
+      --max: 1120px;
+    }
+
+    [data-theme="light"] {
+      --bg: #F1F5F9;
+      --bg-elevated: #E9EFF6;
+      --surface: #FFFFFF;
+      --surface-raised: #E2E8F0;
+      --line: rgba(15, 23, 42, 0.11);
+      --line-strong: rgba(15, 23, 42, 0.22);
+      --text: #0F172A;
+      --muted: #475569;
+      --accent: #0284C7;
+      --accent-ink: #FFFFFF;
+      --crimson: #DC2626;
+      --live: #15803D;
+      --amber: #D97706;
+      --bezel: #111827;
+      --bezel-rim: rgba(15, 23, 42, 0.22);
+      --shadow-phone: 0 28px 64px rgba(15, 23, 42, 0.22), 0 2px 10px rgba(15, 23, 42, 0.08);
+      --code-bg: #0F172A;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 16px;
+      line-height: 1.6;
+      overflow-x: hidden;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+      border-radius: 6px;
+    }
+
+    .wrap {
+      width: min(100% - 40px, var(--max));
+      margin-inline: auto;
+    }
+
+    /* Sticky navigation */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: color-mix(in srgb, var(--bg) 82%, transparent);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .topbar-inner {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    .nav-links a:hover {
+      color: var(--text);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--text);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .icon-btn:hover {
+      border-color: var(--line-strong);
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 44px;
+      padding: 0 20px;
+      border-radius: 12px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 700;
+      font-size: 14.5px;
+      letter-spacing: -0.01em;
+      border: 1px solid transparent;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .btn-primary.compact {
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 10px;
+      font-size: 13px;
+    }
+
+    .btn-primary:hover {
+      filter: brightness(1.06);
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 44px;
+      padding: 0 18px;
+      border-radius: 12px;
+      background: var(--surface);
+      color: var(--text);
+      font-weight: 600;
+      font-size: 14.5px;
+      border: 1px solid var(--line-strong);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .btn-secondary:hover {
+      background: var(--surface-raised);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 56px 0 72px;
+      position: relative;
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
+      gap: 56px;
+      align-items: center;
+    }
+
+    .status-line {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--muted);
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      margin-bottom: 22px;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--live);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 22%, transparent);
+    }
+
+    h1 {
+      margin: 0 0 18px;
+      font-size: clamp(2.4rem, 5vw, 3.65rem);
+      line-height: 1.04;
+      letter-spacing: -0.035em;
+      font-weight: 800;
+    }
+
+    .hero-lead {
+      margin: 0 0 28px;
+      font-size: clamp(1.05rem, 1.5vw, 1.18rem);
+      line-height: 1.6;
+      color: var(--muted);
+      max-width: 52ch;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 34px;
+    }
+
+    .spec-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+      padding-top: 24px;
+      border-top: 1px solid var(--line);
+      max-width: 560px;
+    }
+
+    .spec-item strong {
+      display: block;
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+
+    .spec-item span {
+      display: block;
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    /* Interactive hero device frame */
+    .device-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .phone-frame {
+      width: min(100%, 308px);
+      aspect-ratio: 1440 / 3120;
+      border-radius: 38px;
+      background: var(--bezel);
+      padding: 9px;
+      border: 1px solid var(--bezel-rim);
+      box-shadow: var(--shadow-phone);
+      position: relative;
+    }
+
+    .phone-screen {
+      width: 100%;
+      height: 100%;
+      border-radius: 30px;
+      overflow: hidden;
+      background: #0D1015;
+      cursor: zoom-in;
+    }
+
+    .phone-screen img {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+      transition: opacity 0.2s ease;
+    }
+
+    .switcher {
+      display: inline-flex;
+      padding: 4px;
+      gap: 3px;
+      border-radius: 13px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+    }
+
+    .switcher button {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 9px;
+      cursor: pointer;
+      white-space: nowrap;
+      font-family: inherit;
+    }
+
+    .switcher button[aria-selected="true"] {
+      background: var(--surface-raised);
+      color: var(--text);
+      border-color: var(--line-strong);
+    }
+
+    .stage-caption {
+      font-size: 13px;
+      color: var(--muted);
+      text-align: center;
+      max-width: 34ch;
+      min-height: 2.6em;
+      margin: 0;
+    }
+
+    /* Sections */
+    section {
+      padding: 72px 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .section-head {
+      max-width: 62ch;
+      margin-bottom: 40px;
+    }
+
+    .section-head h2 {
+      margin: 0 0 10px;
+      font-size: clamp(1.7rem, 3vw, 2.25rem);
+      line-height: 1.12;
+      letter-spacing: -0.025em;
+      font-weight: 750;
+    }
+
+    .section-head p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 16px;
+    }
+
+    /* Gallery of all 4 real v2.5 screenshots */
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 24px;
+      align-items: start;
+    }
+
+    .shot-card {
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .shot-frame {
+      border-radius: 26px;
+      background: var(--bezel);
+      padding: 6px;
+      border: 1px solid var(--bezel-rim);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
+      overflow: hidden;
+      cursor: zoom-in;
+      display: block;
+      width: 100%;
+    }
+
+    .shot-frame img {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 21px;
+    }
+
+    .shot-card figcaption strong {
+      display: block;
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--text);
+      margin-bottom: 3px;
+    }
+
+    .shot-card figcaption span {
+      display: block;
+      font-size: 13px;
+      line-height: 1.48;
+      color: var(--muted);
+    }
+
+    /* Open hairline feature ledger */
+    .ledger {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0 56px;
+    }
+
+    .ledger-group {
+      padding: 28px 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .ledger-group h3 {
+      margin: 0 0 14px;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .group-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    .ledger-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 12px;
+    }
+
+    .ledger-list li {
+      font-size: 14.5px;
+      line-height: 1.55;
+      color: var(--muted);
+      padding-left: 14px;
+      position: relative;
+    }
+
+    .ledger-list li::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0.62em;
+      width: 5px;
+      height: 1.5px;
+      background: var(--line-strong);
+    }
+
+    .ledger-list strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88em;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: var(--surface-raised);
+      color: var(--text);
+    }
+
+    /* Release notes */
+    .release-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
+      gap: 48px;
+      align-items: start;
+    }
+
+    .release-lead {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      padding: 28px;
+    }
+
+    .release-lead-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .release-lead-top h3 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 750;
+      letter-spacing: -0.02em;
+    }
+
+    .release-meta {
+      font-size: 13px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .release-history {
+      display: grid;
+      gap: 18px;
+    }
+
+    .hist-item {
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .hist-item:last-child {
+      border-bottom: none;
+      padding-bottom: 0;
+    }
+
+    .hist-item strong {
+      display: block;
+      font-size: 14.5px;
+      margin-bottom: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hist-item p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    /* Setup & Build */
+    .setup-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 48px;
+      align-items: start;
+    }
+
+    .steps {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 18px;
+      counter-reset: step;
+    }
+
+    .steps li {
+      counter-increment: step;
+      display: grid;
+      grid-template-columns: 32px minmax(0, 1fr);
+      gap: 14px;
+      align-items: start;
+      font-size: 14.5px;
+      color: var(--muted);
+    }
+
+    .steps li::before {
+      content: counter(step);
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      display: grid;
+      place-items: center;
+      margin-top: 1px;
+    }
+
+    .steps strong {
+      color: var(--text);
+      display: block;
+      margin-bottom: 2px;
+    }
+
+    .code-box {
+      background: var(--code-bg);
+      color: #E2E8F0;
+      border-radius: 16px;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      padding: 18px 20px;
+      overflow-x: auto;
+    }
+
+    .code-box-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12.5px;
+      color: #94A3B8;
+      margin-bottom: 12px;
+    }
+
+    .code-box pre {
+      margin: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13.5px;
+      line-height: 1.65;
+    }
+
+    .copy-btn {
+      background: rgba(148, 163, 184, 0.14);
+      color: #E2E8F0;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 7px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .copy-btn:hover {
+      background: rgba(148, 163, 184, 0.24);
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--line);
+      padding: 32px 0 44px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+    }
+
+    .footer-links a:hover {
+      color: var(--text);
+    }
+
+    /* Lightbox */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      background: rgba(5, 7, 11, 0.88);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      cursor: zoom-out;
+    }
+
+    .lightbox.open {
+      display: flex;
+    }
+
+    .lightbox img {
+      max-height: 90vh;
+      max-width: min(92vw, 480px);
+      border-radius: 28px;
+      box-shadow: 0 32px 90px rgba(0, 0, 0, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    .lightbox-close {
+      position: fixed;
+      top: 18px;
+      right: 18px;
+      width: 40px;
+      height: 40px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      color: #FFFFFF;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      font-size: 20px;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    @media (max-width: 960px) {
+      .hero-grid,
+      .release-grid,
+      .setup-grid {
+        grid-template-columns: 1fr;
+        gap: 40px;
+      }
+
+      .gallery-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .ledger {
+        grid-template-columns: 1fr;
+      }
+
+      .nav-links {
+        display: none;
+      }
+    }
+
+    @media (max-width: 560px) {
+      .wrap {
+        width: min(100% - 28px, var(--max));
+      }
+
+      .hero {
+        padding: 36px 0 56px;
+      }
+
+      .spec-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .gallery-grid {
+        gap: 14px;
+      }
+
+      section {
+        padding: 52px 0;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+      .phone-screen img {
+        transition: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a href="#top" class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path d="M12 3v7" stroke="#E11D48" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M7.2 6.4a7.5 7.5 0 1 0 9.6 0" stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span>LG Magic</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#screens">Screens</a>
+        <a href="#features">Features</a>
+        <a href="#whats-new">What's new</a>
+        <a href="#setup">Setup</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="themeToggle" class="icon-btn" type="button" aria-label="Switch to light theme" title="Toggle theme">
+          <svg id="themeIcon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+        </button>
+        <a class="btn-primary compact" href="https://github.com/caniculabv/lg-magic-remote/releases/latest/download/lg-remote.apk">Download v2.5</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero" style="border-top:none;">
+      <div class="wrap hero-grid">
+        <div>
+          <div class="status-line">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>Release v2.5 · Pure Java · Zero dependencies</span>
+          </div>
+
+          <h1>A fast native remote built for LG webOS TVs.</h1>
+          <p class="hero-lead">
+            Control volume, apps, pointer cursor, inputs, and a 12-hour offline TV guide in one 817.8 KB Android app — with no ads, accounts, Gradle, or external libraries.
+          </p>
+
+          <div class="cta-row">
+            <a class="btn-primary" href="https://github.com/caniculabv/lg-magic-remote/releases/latest/download/lg-remote.apk">
+              Download APK (817.8 KB)
+            </a>
+            <a class="btn-secondary" href="https://github.com/caniculabv/lg-magic-remote">
+              View source on GitHub
+            </a>
+          </div>
+
+          <div class="spec-strip">
+            <div class="spec-item">
+              <strong>817.8 KB</strong>
+              <span>Signed APK</span>
+            </div>
+            <div class="spec-item">
+              <strong>API 26–35</strong>
+              <span>Android 8.0–15</span>
+            </div>
+            <div class="spec-item">
+              <strong>150</strong>
+              <span>Bundled app icons</span>
+            </div>
+            <div class="spec-item">
+              <strong>41</strong>
+              <span>EPG countries</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="device-stage">
+          <div class="phone-frame">
+            <div class="phone-screen" id="heroScreenTrigger" role="button" tabindex="0" aria-label="Zoom screenshot">
+              <img id="heroScreenImg" src="screenshots/remote-dark.png" alt="LG Magic v2.5 Remote Deck with live OLED banner and crimson scroll wheel" />
+            </div>
+          </div>
+
+          <div class="switcher" role="tablist" aria-label="App screen preview">
+            <button type="button" role="tab" aria-selected="true" data-src="screenshots/remote-dark.png" data-caption="Live OLED banner, brushed VOL/CH rockers, D-Pad wheel, and 4-slot app dock.">D-Pad</button>
+            <button type="button" role="tab" aria-selected="false" data-src="screenshots/touchpad-dark.png" data-caption="Magic Pointer Touchpad with drag-to-move, tap-to-click, and 2-finger scroll.">Touchpad</button>
+            <button type="button" role="tab" aria-selected="false" data-src="screenshots/extra-dark.png" data-caption="Color keys, All Apps, TV Setup, Audio, Picture, Open URL, Keyboard, and Inputs.">Extra</button>
+            <button type="button" role="tab" aria-selected="false" data-src="screenshots/epg-dark.png" data-caption="Offline-capable 12h TV guide with HD logos, filters, and scheduled timers.">12h EPG</button>
+          </div>
+
+          <p id="heroCaption" class="stage-caption">Live OLED banner, brushed VOL/CH rockers, D-Pad wheel, and 4-slot app dock.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="screens">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Inside v2.5</h2>
+          <p>Captured directly from Android hardware connected to an LG webOS TV. Click any screen to inspect it full size.</p>
+        </div>
+
+        <div class="gallery-grid">
+          <figure class="shot-card">
+            <button type="button" class="shot-frame" data-lightbox="screenshots/remote-dark.png" aria-label="Zoom Remote Deck screenshot">
+              <img src="screenshots/remote-dark.png" alt="LG Magic Remote Deck screen" loading="lazy" />
+            </button>
+            <figcaption>
+              <strong>Remote Deck</strong>
+              <span>Live channel banner with show progress, brushed metal rockers, ribbed crimson wheel, and persistent mode toggle.</span>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card">
+            <button type="button" class="shot-frame" data-lightbox="screenshots/touchpad-dark.png" aria-label="Zoom Magic Touchpad screenshot">
+              <img src="screenshots/touchpad-dark.png" alt="LG Magic Touchpad screen" loading="lazy" />
+            </button>
+            <figcaption>
+              <strong>Magic Touchpad</strong>
+              <span>Smooth cursor pad with edge back-gesture exclusion on Android 10–15, tap-to-click, haptic scroll, and keyboard shortcut.</span>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card">
+            <button type="button" class="shot-frame" data-lightbox="screenshots/extra-dark.png" aria-label="Zoom Extra Controls screenshot">
+              <img src="screenshots/extra-dark.png" alt="LG Magic Extra Controls screen" loading="lazy" />
+            </button>
+            <figcaption>
+              <strong>Extra Controls</strong>
+              <span>One-tap access to Red/Green/Yellow/Blue buttons, All Apps, TV Setup, Audio, Picture, Open URL, Keyboard, Last Ch, and Inputs.</span>
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card">
+            <button type="button" class="shot-frame" data-lightbox="screenshots/epg-dark.png" aria-label="Zoom 12-hour EPG screenshot">
+              <img src="screenshots/epg-dark.png" alt="LG Magic 12-hour EPG screen" loading="lazy" />
+            </button>
+            <figcaption>
+              <strong>12-Hour EPG Guide</strong>
+              <span>Searchable broadcast lineup with trimmed HD logos, HD and HIDE SD filters, live show progress, and Auto-Wake / Auto-Off timers.</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Built for daily use</h2>
+          <p>Every feature runs directly over local Wi-Fi using native Android APIs and pure Java WebSockets — no cloud relay or companion server required.</p>
+        </div>
+
+        <div class="ledger">
+          <div class="ledger-group">
+            <h3><span class="group-dot" style="background:var(--crimson);"></span>Remote &amp; pointer control</h3>
+            <ul class="ledger-list">
+              <li><strong>Zero-jump center deck:</strong> Brushed-metal <code>VOL</code> and <code>CH</code> rockers frame utility, media transport, and unified <code>12dp</code> bevel <code>123</code> keypad modes with a persistent <code>D-PAD | TOUCHPAD | EXTRA</code> switcher.</li>
+              <li><strong>Magic wheel &amp; touchpad:</strong> Ribbed crimson scroll wheel with haptic detents, plus a full Magic Pointer pad with drag, tap-to-click, 2-finger scroll, and <code>44dp</code> Android Back-gesture exclusion zones.</li>
+              <li><strong>Hardware volume keys:</strong> Physical phone Volume Up, Down, and Mute keys control the TV whenever the app is open, with repeat throttling and HDMI-ARC awareness.</li>
+              <li><strong>Tactile feedback:</strong> Key-travel physics, semantic Android haptics, and an optional synthesized 8 ms mechanical click.</li>
+            </ul>
+          </div>
+
+          <div class="ledger-group">
+            <h3><span class="group-dot" style="background:var(--accent);"></span>12-hour offline EPG &amp; timers</h3>
+            <ul class="ledger-list">
+              <li><strong>Works while the TV is off:</strong> Disk-cached XMLTV guide for 41 countries (plus optional secondary feed or custom <code>.xml</code> / <code>.xml.gz</code> URL) with live <code>NOW</code> progress bars and <code>HD</code> / <code>HIDE SD</code> filters.</li>
+              <li><strong>Live programme Auto-Off:</strong> Set a Power Off or Screen Off timer on any currently airing show from the 12h drawer. Runs at the original end time even if you switch channels or apps, with a 15s Keep Watching alert and zero Wake-on-LAN.</li>
+              <li><strong>Two-phase Auto-Wake &amp; Watch:</strong> Schedule upcoming shows via <code>AlarmManager.setAlarmClock</code> to wake the TV, tune automatically, and optionally power off or blank the screen when finished.</li>
+              <li><strong>High-res broadcast logos:</strong> Multi-source pipeline with margin trimming, Dark-Mode ink lifting, 32 MB memory cache, and cable alias normalization.</li>
+            </ul>
+          </div>
+
+          <div class="ledger-group">
+            <h3><span class="group-dot" style="background:var(--amber);"></span>Apps, media &amp; input tools</h3>
+            <ul class="ledger-list">
+              <li><strong>150 bundled app icons:</strong> 3-tier <code>AppIconResolver</code> serves crisp bundled WebP icons, falls back to live TV <code>largeIcon</code> artwork, and generates monograms when needed.</li>
+              <li><strong>Jellyfin Now Playing:</strong> Optional LAN <code>/Sessions</code> polling displays active poster art, title, and remaining playback time right inside the OLED banner.</li>
+              <li><strong>Share-to-TV (<code>ACTION_SEND</code>):</strong> Share any URL from your phone. YouTube links deep-link straight into the TV's YouTube app; links sent while off queue with Wake-on-LAN.</li>
+              <li><strong>Auto-populating keyboard &amp; shortcuts:</strong> Mirrors TV text-field focus automatically via IME, plus Android home-screen app icon shortcuts for instant wake-into-app launches.</li>
+            </ul>
+          </div>
+
+          <div class="ledger-group">
+            <h3><span class="group-dot" style="background:var(--live);"></span>Local networking &amp; reliability</h3>
+            <ul class="ledger-list">
+              <li><strong>Pure-Java WebSocket + TLS fallback:</strong> Connects via <code>ws://:3000</code> with automatic <code>wss://:3001</code> fallback and 20s ping keepalives.</li>
+              <li><strong>DHCP recovery &amp; Wake-on-LAN:</strong> Wi-Fi-bound UDP SSDP discovery recovers automatically if your router assigns a new TV IP; Power turns blue when off, green while waking, and red when connected.</li>
+              <li><strong>Lockscreen keepalive:</strong> Foreground <code>remoteMessaging</code> service and <code>WifiLock</code> keep sockets alive when switching apps or locking the screen.</li>
+              <li><strong>Adaptive theme &amp; zero bloat:</strong> Full Light/Dark Mode parity, monochrome Material You icon, and a direct <code>aapt2 + javac + r8</code> build with zero third-party packages.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="whats-new">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>What's new in v2.5</h2>
+          <p>Focused on smarter EPG automation, richer app icons, and cleaner one-handed control.</p>
+        </div>
+
+        <div class="release-grid">
+          <div class="release-lead">
+            <div class="release-lead-top">
+              <h3>LG Magic v2.5</h3>
+              <span class="release-meta">817.8 KB · versionCode 7 · latest</span>
+            </div>
+            <ul class="ledger-list">
+              <li><strong>Live Programme Auto-Off Timer:</strong> Arm Power Off or Screen Off on any currently airing show directly in the EPG 12h drawer. Executes channel-agnostically with a 15s Keep Watching alert, skips Phase 1 wake, and never sends WoL in Phase 2.</li>
+              <li><strong>Two-Phase EPG Auto-Wake &amp; Watch:</strong> Schedule upcoming shows to wake the TV via WoL, tune automatically, and optionally dim or turn off when the programme ends.</li>
+              <li><strong>150 Bundled App Icons &amp; Extra Deck:</strong> Added 150 bundled <code>256×256</code> WebP app icons and the dedicated <code>EXTRA</code> tab for color keys, All Apps, TV Setup, Audio, Picture, Open URL, Keyboard, Last Ch, and Inputs.</li>
+              <li><strong>Unified 123 Keypad &amp; OLED Banner EPG Fix:</strong> Crisp <code>12dp</code> 3D bevel keycaps with <code>HOLD ✕</code> exit, persistent multi-listener XMLTV refresh, disk-first cache warming, and non-truncating <code>HH:mm–HH:mm</code> show times.</li>
+              <li><strong>Share-to-TV (<code>ACTION_SEND</code>):</strong> Share web and YouTube URLs directly to your TV with automatic Wake-on-LAN queuing.</li>
+            </ul>
+          </div>
+
+          <div class="release-history">
+            <div class="hist-item">
+              <strong>v2.4 — Controls &amp; discovery</strong>
+              <p>Inputs, Picture &amp; Sound quick-toggle strip, home-screen launcher shortcuts, auto-populating phone keyboard IME, and resilient SSDP DHCP lease recovery.</p>
+            </div>
+            <div class="hist-item">
+              <strong>v2.3 — Hardware keys &amp; gestures</strong>
+              <p>Phone volume key routing, context-aware keypad vs. media transport deck, and Android 10–15 edge Back-gesture protection on Touchpad.</p>
+            </div>
+            <div class="hist-item">
+              <strong>v2.2 — Visual polish &amp; keepalive</strong>
+              <p>Full-bleed trimmed broadcast logos, Dark-Mode ink adaptation, lockscreen keepalive service, wheel haptics, and HDMI-ARC volume accuracy.</p>
+            </div>
+            <div class="hist-item">
+              <strong>v2.1 — Offline EPG &amp; IME fixes</strong>
+              <p>12-hour offline XMLTV engine, channel search &amp; HD filter, prefix-diffing TV keyboard input, and adaptive Day/Night monochrome icon.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="setup">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Setup &amp; build from source</h2>
+          <p>Install the signed APK straight from Releases, or build it in seconds with OpenJDK and Android SDK 35.</p>
+        </div>
+
+        <div class="setup-grid">
+          <ol class="steps">
+            <li>
+              <div>
+                <strong>Join the same Wi-Fi network</strong>
+                Make sure your Android phone and LG webOS TV can reach each other on your local LAN.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Enable TV wake over Wi-Fi</strong>
+                On the TV, turn on <em>Mobile TV On → Turn On via Wi-Fi</em> (under <em>Settings → General → Devices → External Devices</em>) and <em>LG Connect Apps</em> if shown.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Pair once inside LG Magic</strong>
+                Accept the prompt on your TV screen. Your pairing key, MAC address, apps, inputs, and channel list are saved automatically — and the 12-hour guide works even while the TV is off.
+              </div>
+            </li>
+          </ol>
+
+          <div class="code-box">
+            <div class="code-box-head">
+              <span>Build &amp; install via ADB (JDK + Android SDK 35)</span>
+              <button id="copyBuildBtn" class="copy-btn" type="button">Copy</button>
+            </div>
+            <pre id="buildSnippet">git clone https://github.com/caniculabv/lg-magic-remote.git
+cd lg-magic-remote
+./build.sh
+adb install -r lg-remote.apk</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-inner">
+      <span>LG Magic v2.5 · Pure Java &amp; native Android APIs</span>
+      <div class="footer-links">
+        <a href="https://github.com/caniculabv/lg-magic-remote">Repository</a>
+        <a href="https://github.com/caniculabv/lg-magic-remote/releases/tag/v2.5">Release v2.5</a>
+        <a href="https://github.com/caniculabv/lg-magic-remote/issues">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Full-size screenshot preview">
+    <button id="lightboxClose" class="lightbox-close" type="button" aria-label="Close preview">×</button>
+    <img id="lightboxImg" src="" alt="" />
+  </div>
+
+  <script>
+    (function () {
+      const root = document.documentElement;
+      const themeToggle = document.getElementById('themeToggle');
+      const themeIcon = document.getElementById('themeIcon');
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+
+      function applyTheme(mode) {
+        root.setAttribute('data-theme', mode);
+        try { localStorage.setItem('lg-magic-theme', mode); } catch (_) {}
+        const isLight = mode === 'light';
+        themeToggle.setAttribute('aria-label', isLight ? 'Switch to dark theme' : 'Switch to light theme');
+        metaTheme.setAttribute('content', isLight ? '#F1F5F9' : '#0D1015');
+        themeIcon.innerHTML = isLight
+          ? '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>'
+          : '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>';
+      }
+
+      try {
+        const saved = localStorage.getItem('lg-magic-theme');
+        if (saved === 'light' || saved === 'dark') applyTheme(saved);
+      } catch (_) {}
+
+      themeToggle.addEventListener('click', () => {
+        applyTheme(root.getAttribute('data-theme') === 'light' ? 'dark' : 'light');
+      });
+
+      const heroImg = document.getElementById('heroScreenImg');
+      const heroCaption = document.getElementById('heroCaption');
+      const tabs = document.querySelectorAll('.switcher button');
+      tabs.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          tabs.forEach((b) => b.setAttribute('aria-selected', 'false'));
+          btn.setAttribute('aria-selected', 'true');
+          heroImg.src = btn.dataset.src;
+          heroCaption.textContent = btn.dataset.caption;
+        });
+      });
+
+      const lightbox = document.getElementById('lightbox');
+      const lightboxImg = document.getElementById('lightboxImg');
+      const lightboxClose = document.getElementById('lightboxClose');
+
+      function openLightbox(src, alt) {
+        lightboxImg.src = src;
+        lightboxImg.alt = alt || 'LG Magic screenshot';
+        lightbox.classList.add('open');
+      }
+
+      function closeLightbox() {
+        lightbox.classList.remove('open');
+        lightboxImg.src = '';
+      }
+
+      document.getElementById('heroScreenTrigger').addEventListener('click', () => {
+        openLightbox(heroImg.src, heroImg.alt);
+      });
+      document.getElementById('heroScreenTrigger').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openLightbox(heroImg.src, heroImg.alt);
+        }
+      });
+
+      document.querySelectorAll('[data-lightbox]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const img = el.querySelector('img');
+          openLightbox(el.dataset.lightbox, img ? img.alt : 'LG Magic screenshot');
+        });
+      });
+
+      lightbox.addEventListener('click', (e) => {
+        if (e.target === lightbox || e.target === lightboxClose) closeLightbox();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && lightbox.classList.contains('open')) closeLightbox();
+      });
+
+      const copyBtn = document.getElementById('copyBuildBtn');
+      const snippet = document.getElementById('buildSnippet');
+      copyBtn.addEventListener('click', () => {
+        if (!navigator.clipboard) return;
+        navigator.clipboard.writeText(snippet.textContent).then(() => {
+          copyBtn.textContent = 'Copied';
+          setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1600);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
